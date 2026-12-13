@@ -610,6 +610,7 @@ public class NonRootOverlayService extends Service {
                 return;
             }
             if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:")) {
+                appendLog("[Bridge] Script JS terhubung!");
                 String line = reqLine;
                 do {
                     if (line.startsWith("ESP:")) applyEspJson(line.substring(4));
