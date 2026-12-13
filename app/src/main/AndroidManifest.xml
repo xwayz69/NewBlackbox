@@ -57,6 +57,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="com.frida.loader.FridaCatalogActivity"
+            android:exported="false" />
+
         <service
             android:name="com.frida.loader.NonRootOverlayService"
             android:exported="false" />
