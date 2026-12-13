@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "mods": [
+    {
+      "id": "lastisle",
+      "title": "Last Island of Survival",
+      "package": "com.chuangg.lastisle.and",
+      "version": "Latest",
+      "file": "lastisle_frida.js",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/lastisle_frida.js",
+      "features": [
+        "ESP Player + Skeleton + Snaplines",
+        "ESP Gather, Monster, Loot, Anchor & Defense",
+        "Aim Assist + Draw Zone FOV",
+        "No Recoil & No Spread",
+        "Fast Reload & Unlimited Durability",
+        "Fast Gather & Fast Open Box",
+        "Craft Time -85% & Move Speed"
+      ]
+    },
+    {
+      "id": "ffmax",
+      "title": "Free Fire MAX",
+      "package": "com.dts.freefiremax",
+      "version": "2.133.1",
+      "file": "ffmax_2.133.1_frida.js",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/ffmax_2.133.1_frida.js",
+      "features": [
+        "ESP Player + Skeleton + Distance (Read-Only)",
+        "Aim Assist + Draw Zone FOV",
+        "Skip Knock & Dead Body",
+        "Reset Guest Account"
+      ]
+    },
+    {
+      "id": "westland",
+      "title": "Westland Survival",
+      "package": "com.heliogames.westland",
+      "version": "Latest",
+      "file": "westland_frida.js",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/westland_frida.js",
+      "features": [
+        "Unlock Inventory & Blueprints",
+        "Fast Loot & Fast Gather",
+        "Craft & Upgrade Time -85%",
+        "Bandit Anger 1% & Bag +15 Slots"
+      ]
+    },
+    {
+      "id": "tenants",
+      "title": "Tenants",
+      "package": "com.shimmergames.tenants.gp",
+      "version": "Latest",
+      "file": "tenants_frida.js",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/tenants_frida.js",
+      "features": [
+        "Speed Up Boost",
+        "IL2CPP Runtime Hooks"
+      ]
+    }
+  ]
+}
