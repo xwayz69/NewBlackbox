@@ -272,6 +272,9 @@ public class NonRootOverlayService extends Service {
         applyBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 saveJsConfigToFile();
+                if ("NONE".equals(FridaLoaderHook.getTargetPackage())) {
+                    FridaLoaderHook.clearTargetPackage();
+                }
                 if (FridaLoaderHook.prepareActiveScript(currentScriptPath)) {
                     appendLog("[Apply] active_loader.js updated (hot-reload)");
                 } else {
@@ -319,6 +322,24 @@ public class NonRootOverlayService extends Service {
         btnRow.addView(stopBtn, lp3);
         panel.addView(btnRow);
 
+        Button catalogBtn = new Button(this);
+        catalogBtn.setText("Buka Katalog Mod");
+        catalogBtn.setTextColor(Color.WHITE);
+        catalogBtn.setTextSize(11);
+        catalogBtn.setBackground(roundedBg(0xFF0F766E, 0, 6));
+        catalogBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Intent i = new Intent(NonRootOverlayService.this, FridaCatalogActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                panel.setVisibility(View.GONE);
+                pillBtn.setVisibility(View.VISIBLE);
+            }
+        });
+        LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(-1, dp(34));
+        catLp.topMargin = dp(6);
+        panel.addView(catalogBtn, catLp);
+
         wrapper.addView(pillBtn, new LinearLayout.LayoutParams(-2, -2));
         wrapper.addView(panel, new LinearLayout.LayoutParams(dp(284), -2));
         root.addView(wrapper);
@@ -364,13 +385,18 @@ public class NonRootOverlayService extends Service {
 
     private void scanScripts() {
         scriptFiles.clear();
-        File dir = new File(FRDJS_DIR);
-        File[] list = dir.listFiles();
-        if (list != null) {
-            Arrays.sort(list);
-            for (File f : list) {
-                if (f.isFile() && f.getName().endsWith(".js") && !"active_loader.js".equals(f.getName())) {
-                    scriptFiles.add(f);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        File[] dirs = new File[] { new File(getFilesDir(), "mods"), new File(FRDJS_DIR) };
+        for (File dir : dirs) {
+            File[] list = dir.listFiles();
+            if (list != null) {
+                Arrays.sort(list);
+                for (File f : list) {
+                    if (f.isFile() && f.getName().endsWith(".js")
+                            && !"active_loader.js".equals(f.getName())
+                            && seen.add(f.getName())) {
+                        scriptFiles.add(f);
+                    }
                 }
             }
         }
