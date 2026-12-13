@@ -84,7 +84,7 @@ class App : Application() {
                 ) {
                     if (packageName != null && (processName == packageName || (processName != null && !processName.contains(":")))) {
                         Log.d("FridaLoader", "Loading Frida Gadget for $packageName ($processName)")
-                        FridaLoaderHook.loadFridaGadget()
+                        FridaLoaderHook.loadFridaGadget(packageName)
                     }
                 }
             })
