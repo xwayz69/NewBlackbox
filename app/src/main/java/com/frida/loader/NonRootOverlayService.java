@@ -482,4 +482,158 @@ public class NonRootOverlayService extends Service {
                         if (initProg < 0) initProg = 0;
                         if (initProg > maxSteps) initProg = maxSteps;
 
-                        SeekBar sb = 
+                        SeekBar sb = new SeekBar(NonRootOverlayService.this);
+                        sb.setMax(maxSteps);
+                        sb.setProgress(initProg);
+                        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                            @Override
+                            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                                double v = minVal + progress * stepVal;
+                                String formatted;
+                                if (isFrac) {
+                                    formatted = String.format(Locale.US, "%.2f", v);
+                                } else if (isDist) {
+                                    formatted = String.valueOf((int) Math.round(v));
+                                } else {
+                                    formatted = String.format(Locale.US, "%.1f", v);
+                                }
+                                jsConfigMap.put(key, formatted);
+                                numLabel.setText(key + ": " + formatted);
+                                if (fromUser && "AIM_FOV".equals(key) && espView != null) {
+                                    espView.setFovRadius((float) v);
+                                }
+                            }
+                            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+                        });
+                        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(26));
+                        slp.bottomMargin = dp(4);
+                        jsMenuContainer.addView(sb, slp);
+                    }
+                }
+            }
+        });
+    }
+
+    private void saveJsConfigToFile() {
+        if (jsConfigMap.isEmpty() || currentScriptPath.isEmpty()) return;
+        try {
+            String content = readFileText(currentScriptPath);
+            if (content.isEmpty()) return;
+            for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
+                content = content.replaceAll(
+                        "(" + Pattern.quote(e.getKey()) + "\\s*:\\s*)(true|false|[0-9]+(?:\\.[0-9]+)?)",
+                        "$1" + e.getValue()
+                );
+            }
+            FileOutputStream fos = new FileOutputStream(currentScriptPath, false);
+            fos.write(content.getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            fos.close();
+        } catch (Exception e) {
+            appendLog("[ERR] Save config: " + e.getMessage());
+        }
+    }
+
+    private void appendLog(final String msg) {
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                if (logView == null) return;
+                if (logBuffer.length() > 3000) logBuffer.delete(0, 1500);
+                logBuffer.append(msg).append('\n');
+                logView.setText(logBuffer.toString());
+                if (logScroll != null) {
+                    logScroll.post(new Runnable() {
+                        @Override public void run() { logScroll.fullScroll(View.FOCUS_DOWN); }
+                    });
+                }
+            }
+        });
+    }
+
+    private void startBridgeServer() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    bridgeServer = new ServerSocket(BRIDGE_PORT, 16, InetAddress.getByName("127.0.0.1"));
+                    while (running) {
+                        final Socket client = bridgeServer.accept();
+                        new Thread(new Runnable() {
+                            @Override public void run() { handleBridgeClient(client); }
+                        }).start();
+                    }
+                } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    private void applyEspJson(String jsonStr) {
+        try {
+            JSONArray arr = new JSONArray(jsonStr);
+            int vw = (espView != null && espView.getWidth() > 0) ? espView.getWidth() : 1080;
+            int vh = (espView != null && espView.getHeight() > 0) ? espView.getHeight() : 1920;
+            List<EspCanvasView.EspEntity> list = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                boolean norm = o.optBoolean("norm", false);
+                float x = (float) o.optDouble("x", 0) * (norm ? vw : 1f);
+                float y = (float) o.optDouble("y", 0) * (norm ? vh : 1f);
+                float w = (float) o.optDouble("w", norm ? 0.05 : 60) * (norm ? vw : 1f);
+                float h = (float) o.optDouble("h", norm ? 0.10 : 90) * (norm ? vh : 1f);
+                String label = o.optString("label", "");
+                int color = Color.RED;
+                try { color = Color.parseColor(o.optString("color", "#EF4444")); } catch (Exception ignored) {}
+                float[] bones = null;
+                JSONArray bonesArr = o.optJSONArray("bones");
+                if (bonesArr != null && bonesArr.length() >= 4) {
+                    int len = bonesArr.length() - (bonesArr.length() % 4);
+                    bones = new float[len];
+                    for (int b = 0; b < len; b += 4) {
+                        bones[b] = (float) bonesArr.optDouble(b, 0) * (norm ? vw : 1f);
+                        bones[b + 1] = (float) bonesArr.optDouble(b + 1, 0) * (norm ? vh : 1f);
+                        bones[b + 2] = (float) bonesArr.optDouble(b + 2, 0) * (norm ? vw : 1f);
+                        bones[b + 3] = (float) bonesArr.optDouble(b + 3, 0) * (norm ? vh : 1f);
+                    }
+                }
+                list.add(new EspCanvasView.EspEntity(x, y, w, h, label, color, bones));
+            }
+            if (espView != null) espView.setEntities(list);
+        } catch (Exception ignored) {}
+    }
+
+    private void handleBridgeClient(Socket client) {
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(client.getInputStream()));
+            String reqLine = br.readLine();
+            if (reqLine == null) {
+                client.close();
+                return;
+            }
+            if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:")) {
+                String line = reqLine;
+                do {
+                    if (line.startsWith("ESP:")) applyEspJson(line.substring(4));
+                    else if (line.startsWith("HUD:") && espView != null) espView.setHudText(line.substring(4));
+                    else if (line.startsWith("FOV:") && espView != null) {
+                        try { espView.setFovRadius(Float.parseFloat(line.substring(4).trim())); } catch (Exception ignored) {}
+                    } else if (line.startsWith("LOG:")) appendLog(line.substring(4));
+                } while (running && (line = br.readLine()) != null);
+                client.close();
+                return;
+            }
+            OutputStream os = client.getOutputStream();
+            os.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes());
+            os.flush();
+            client.close();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
+        try { if (espView != null) wm.removeView(espView); } catch (Exception ignored) {}
+        try { if (menuRoot != null) wm.removeView(menuRoot); } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+}
