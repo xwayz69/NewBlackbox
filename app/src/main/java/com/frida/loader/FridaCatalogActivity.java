@@ -1,0 +1,580 @@
+package com.frida.loader;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import top.niunaijun.blackbox.BlackBoxCore;
+
+public class FridaCatalogActivity extends Activity {
+
+    private static final String CATALOG_URL =
+            "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/catalog.json";
+    private static final String FRDJS_DIR = "/storage/emulated/0/Documents/frdjs";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final List<ScriptEntry> catalogEntries = new ArrayList<>();
+    private LinearLayout rootContainer;
+    private String statusBanner = "Memuat katalog online...";
+
+    private static class ScriptEntry {
+        String title;
+        String pkg;
+        String version = "";
+        String fileName;
+        String downloadUrl = "";
+        File localFallback;
+        List<String> features = new ArrayList<>();
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        rootContainer = new LinearLayout(this);
+        rootContainer.setOrientation(LinearLayout.VERTICAL);
+        rootContainer.setBackgroundColor(Color.parseColor("#0B1120"));
+        setContentView(rootContainer);
+        loadCatalogAsync();
+    }
+
+    private File getModCacheFile(String fileName) {
+        File dir = new File(getFilesDir(), "mods");
+        if (!dir.exists()) dir.mkdirs();
+        return new File(dir, fileName);
+    }
+
+    private File resolveScriptFile(ScriptEntry e) {
+        File cached = getModCacheFile(e.fileName);
+        if (cached.exists() && cached.length() > 0) return cached;
+        if (e.localFallback != null && e.localFallback.exists()) return e.localFallback;
+        return null;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable cardBg(int fill, int stroke, int radiusDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(fill);
+        gd.setCornerRadius(dp(radiusDp));
+        if (stroke != 0) gd.setStroke(dp(1), stroke);
+        return gd;
+    }
+
+    private TextView badge(String text, int bgColor, int textColor) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(textColor);
+        tv.setTextSize(11);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setBackground(cardBg(bgColor, 0, 12));
+        return tv;
+    }
+
+    private String httpGet(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setConnectTimeout(7000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("Cache-Control", "no-cache");
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        try (InputStream is = conn.getInputStream();
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private String readHead(File f) {
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] buf = new byte[(int) Math.min(f.length(), 6144)];
+            int n = fis.read(buf);
+            return n > 0 ? new String(buf, 0, n, StandardCharsets.UTF_8) : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void loadCatalogAsync() {
+        statusBanner = "Mengambil katalog online...";
+        showCatalog();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Map<String, ScriptEntry> merged = new LinkedHashMap<>();
+                String banner = "Katalog Online Aktif";
+                try {
+                    String json = httpGet(CATALOG_URL);
+                    JSONObject root = new JSONObject(json);
+                    JSONArray mods = root.optJSONArray("mods");
+                    if (mods != null) {
+                        for (int i = 0; i < mods.length(); i++) {
+                            JSONObject o = mods.getJSONObject(i);
+                            ScriptEntry e = new ScriptEntry();
+                            e.title = o.optString("title", "Mod");
+                            e.pkg = o.optString("package", "");
+                            e.version = o.optString("version", "");
+                            e.fileName = o.optString("file", "");
+                            e.downloadUrl = o.optString("url", "");
+                            JSONArray feats = o.optJSONArray("features");
+                            if (feats != null) {
+                                for (int j = 0; j < feats.length(); j++) {
+                                    e.features.add(feats.getString(j));
+                                }
+                            }
+                            if (!e.fileName.isEmpty()) merged.put(e.fileName, e);
+                        }
+                    }
+                } catch (Exception ex) {
+                    banner = "Mode Offline (pakai script lokal/cache)";
+                }
+
+                // Merge local /Documents/frdjs/*.js as offline fallback
+                File dir = new File(FRDJS_DIR);
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    Arrays.sort(files);
+                    Pattern pkgPat = Pattern.compile("(com\\.[a-zA-Z0-9_]+(?:\\.[a-zA-Z0-9_]+)+)");
+                    Pattern cfgPat = Pattern.compile("([A-Z0-9_]{3,})\\s*:\\s*(true|false|[0-9]+(?:\\.[0-9]+)?)");
+                    for (File f : files) {
+                        if (!f.isFile() || !f.getName().endsWith(".js") || "active_loader.js".equals(f.getName())) continue;
+                        ScriptEntry existing = merged.get(f.getName());
+                        if (existing != null) {
+                            existing.localFallback = f;
+                            continue;
+                        }
+                        ScriptEntry e = new ScriptEntry();
+                        e.fileName = f.getName();
+                        e.localFallback = f;
+                        String head = readHead(f);
+                        String[] lines = head.split("\n", 6);
+                        if (lines.length > 0 && lines[0].trim().startsWith("//")) {
+                            e.title = lines[0].trim().substring(2).trim();
+                            int paren = e.title.indexOf('(');
+                            if (paren > 2) e.title = e.title.substring(0, paren).trim();
+                        } else {
+                            e.title = f.getName().replace(".js", "");
+                        }
+                        Matcher pm = pkgPat.matcher(head);
+                        e.pkg = pm.find() ? pm.group(1) : "";
+                        int cfgIdx = head.indexOf("CONFIG");
+                        if (cfgIdx >= 0) {
+                            int endIdx = head.indexOf("};", cfgIdx);
+                            if (endIdx > cfgIdx) {
+                                Matcher cm = cfgPat.matcher(head.substring(cfgIdx, endIdx));
+                                while (cm.find()) {
+                                    e.features.add(cm.group(1).replace('_', ' '));
+                                }
+                            }
+                        }
+                        merged.put(f.getName(), e);
+                    }
+                }
+
+                final String finalBanner = banner;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        catalogEntries.clear();
+                        catalogEntries.addAll(merged.values());
+                        statusBanner = finalBanner;
+                        showCatalog();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showCatalog() {
+        rootContainer.removeAllViews();
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#111827"));
+        header.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView hTitle = new TextView(this);
+        hTitle.setText("Frida-Injektor");
+        hTitle.setTextColor(Color.WHITE);
+        hTitle.setTextSize(18);
+        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView hSub = new TextView(this);
+        hSub.setText(statusBanner);
+        hSub.setTextColor(Color.parseColor("#94A3B8"));
+        hSub.setTextSize(11);
+        titleCol.addView(hTitle);
+        titleCol.addView(hSub);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button gmsBtn = new Button(this);
+        gmsBtn.setText("Google/GMS");
+        gmsBtn.setTextColor(Color.WHITE);
+        gmsBtn.setTextSize(11);
+        gmsBtn.setBackground(cardBg(Color.parseColor("#1D4ED8"), 0, 8));
+        gmsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    Intent i = new Intent();
+                    i.setClassName(FridaCatalogActivity.this, "top.niunaijun.blackboxa.view.gms.GmsManagerActivity");
+                    startActivity(i);
+                } catch (Exception ex) {
+                    Toast.makeText(FridaCatalogActivity.this, "Buka Settings -> GMS Manager di BlackBox", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, dp(36));
+        glp.rightMargin = dp(6);
+        header.addView(gmsBtn, glp);
+
+        Button closeBtn = new Button(this);
+        closeBtn.setText("Tutup");
+        closeBtn.setTextColor(Color.WHITE);
+        closeBtn.setTextSize(11);
+        closeBtn.setBackground(cardBg(Color.parseColor("#334155"), 0, 8));
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { finish(); }
+        });
+        header.addView(closeBtn, new LinearLayout.LayoutParams(-2, dp(36)));
+        rootContainer.addView(header);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(14), dp(14), dp(14), dp(24));
+
+        if (catalogEntries.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("Belum ada mod di katalog online maupun lokal.\nCek koneksi internet atau isi folder /Documents/frdjs/.");
+            empty.setTextColor(Color.parseColor("#94A3B8"));
+            empty.setTextSize(13);
+            empty.setPadding(dp(8), dp(20), dp(8), dp(20));
+            body.addView(empty);
+        }
+
+        for (final ScriptEntry e : catalogEntries) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(cardBg(Color.parseColor("#162032"), Color.parseColor("#263449"), 14));
+            card.setPadding(dp(14), dp(14), dp(14), dp(14));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+            clp.bottomMargin = dp(12);
+
+            TextView t = new TextView(this);
+            t.setText(e.title + (e.version.isEmpty() ? "" : " • v" + e.version));
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(16);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(t);
+
+            TextView sub = new TextView(this);
+            sub.setText(e.pkg.isEmpty() ? e.fileName : e.pkg);
+            sub.setTextColor(Color.parseColor("#94A3B8"));
+            sub.setTextSize(12);
+            sub.setPadding(0, dp(3), 0, dp(8));
+            card.addView(sub);
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            boolean downloaded = resolveScriptFile(e) != null;
+            TextView b1 = badge(downloaded ? "Terunduh" : "Belum diunduh",
+                    downloaded ? Color.parseColor("#064E3B") : Color.parseColor("#451A1A"),
+                    downloaded ? Color.parseColor("#6EE7B7") : Color.parseColor("#FCA5A5"));
+            row.addView(b1);
+
+            boolean installed = !e.pkg.isEmpty() && isPkgInstalledInVm(e.pkg);
+            TextView b2 = badge(installed ? "Siap di VM" : "Belum di-Add",
+                    installed ? Color.parseColor("#1E3A8A") : Color.parseColor("#1E293B"),
+                    installed ? Color.parseColor("#93C5FD") : Color.parseColor("#CBD5E1"));
+            LinearLayout.LayoutParams b2lp = new LinearLayout.LayoutParams(-2, -2);
+            b2lp.leftMargin = dp(8);
+            row.addView(b2, b2lp);
+            card.addView(row);
+
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { showDetail(e); }
+            });
+            body.addView(card, clp);
+        }
+
+        sv.addView(body);
+        rootContainer.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+    }
+
+    private boolean isPkgInstalledInVm(String pkg) {
+        try {
+            return BlackBoxCore.get().isInstalled(pkg, 0);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void downloadMod(final ScriptEntry e, final Runnable onDone) {
+        if (e.downloadUrl == null || e.downloadUrl.isEmpty()) {
+            Toast.makeText(this, "URL unduhan tidak tersedia (mode lokal)", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "Mengunduh " + e.fileName + "...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String content = httpGet(e.downloadUrl);
+                    File dst = getModCacheFile(e.fileName);
+                    try (FileOutputStream fos = new FileOutputStream(dst, false)) {
+                        fos.write(content.getBytes(StandardCharsets.UTF_8));
+                        fos.flush();
+                    }
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(FridaCatalogActivity.this, "Berhasil diunduh!", Toast.LENGTH_SHORT).show();
+                            if (onDone != null) onDone.run();
+                        }
+                    });
+                } catch (final Exception ex) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            Toast.makeText(FridaCatalogActivity.this, "Gagal unduh: " + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void showDetail(final ScriptEntry e) {
+        rootContainer.removeAllViews();
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#111827"));
+        header.setPadding(dp(12), dp(12), dp(14), dp(12));
+
+        Button backBtn = new Button(this);
+        backBtn.setText("←");
+        backBtn.setTextColor(Color.WHITE);
+        backBtn.setTextSize(16);
+        backBtn.setBackgroundColor(Color.TRANSPARENT);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showCatalog(); }
+        });
+        header.addView(backBtn, new LinearLayout.LayoutParams(dp(44), -2));
+
+        TextView hTitle = new TextView(this);
+        hTitle.setText(e.title);
+        hTitle.setTextColor(Color.WHITE);
+        hTitle.setTextSize(17);
+        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(hTitle);
+        rootContainer.addView(header);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        LinearLayout infoCard = new LinearLayout(this);
+        infoCard.setOrientation(LinearLayout.VERTICAL);
+        infoCard.setBackground(cardBg(Color.parseColor("#162032"), Color.parseColor("#263449"), 14));
+        infoCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(-1, -2);
+        iclp.bottomMargin = dp(12);
+
+        TextView titleTv = new TextView(this);
+        titleTv.setText(e.title);
+        titleTv.setTextColor(Color.WHITE);
+        titleTv.setTextSize(19);
+        titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        titleTv.setGravity(Gravity.CENTER);
+        infoCard.addView(titleTv);
+
+        TextView pkgTv = new TextView(this);
+        pkgTv.setText((e.pkg.isEmpty() ? e.fileName : e.pkg) + (e.version.isEmpty() ? "" : " • v" + e.version));
+        pkgTv.setTextColor(Color.parseColor("#94A3B8"));
+        pkgTv.setTextSize(12);
+        pkgTv.setGravity(Gravity.CENTER);
+        pkgTv.setPadding(0, dp(4), 0, dp(10));
+        infoCard.addView(pkgTv);
+
+        final File scriptFile = resolveScriptFile(e);
+        final boolean isDownloaded = scriptFile != null;
+
+        LinearLayout badges = new LinearLayout(this);
+        badges.setGravity(Gravity.CENTER);
+        badges.addView(badge("arm64-v8a (64-bit)", Color.parseColor("#451A1A"), Color.parseColor("#FCA5A5")));
+        TextView st = badge(isDownloaded ? "Terunduh" : "Tidak diunduh",
+                isDownloaded ? Color.parseColor("#064E3B") : Color.parseColor("#334155"),
+                isDownloaded ? Color.parseColor("#6EE7B7") : Color.parseColor("#CBD5E1"));
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(-2, -2);
+        stlp.leftMargin = dp(8);
+        badges.addView(st, stlp);
+        infoCard.addView(badges);
+
+        LinearLayout cacheRow = new LinearLayout(this);
+        cacheRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(-1, -2);
+        crlp.topMargin = dp(12);
+
+        Button forceDlBtn = new Button(this);
+        forceDlBtn.setText(isDownloaded ? "Paksa Unduh Ulang" : "Unduh Mod");
+        forceDlBtn.setTextColor(Color.WHITE);
+        forceDlBtn.setTextSize(12);
+        forceDlBtn.setBackground(cardBg(Color.parseColor("#0284C7"), 0, 10));
+        forceDlBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                downloadMod(e, new Runnable() {
+                    @Override public void run() { showDetail(e); }
+                });
+            }
+        });
+        LinearLayout.LayoutParams fdlp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        fdlp.rightMargin = dp(6);
+        cacheRow.addView(forceDlBtn, fdlp);
+
+        Button resetBtn = new Button(this);
+        resetBtn.setText("Hapus Cache");
+        resetBtn.setTextColor(Color.WHITE);
+        resetBtn.setTextSize(12);
+        resetBtn.setBackground(cardBg(Color.parseColor("#78350F"), 0, 10));
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                FridaLoaderHook.clearActiveScript();
+                File cached = getModCacheFile(e.fileName);
+                if (cached.exists()) cached.delete();
+                Toast.makeText(FridaCatalogActivity.this, "Cache mod dibersihkan", Toast.LENGTH_SHORT).show();
+                showDetail(e);
+            }
+        });
+        cacheRow.addView(resetBtn, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        infoCard.addView(cacheRow, crlp);
+        body.addView(infoCard, iclp);
+
+        LinearLayout featCard = new LinearLayout(this);
+        featCard.setOrientation(LinearLayout.VERTICAL);
+        featCard.setBackground(cardBg(Color.parseColor("#162032"), Color.parseColor("#263449"), 14));
+        featCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        TextView featTitle = new TextView(this);
+        featTitle.setText("Tentang / Fitur Mod");
+        featTitle.setTextColor(Color.WHITE);
+        featTitle.setTextSize(15);
+        featTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        featTitle.setPadding(0, 0, 0, dp(8));
+        featCard.addView(featTitle);
+
+        StringBuilder sb = new StringBuilder();
+        if (e.features.isEmpty()) {
+            sb.append("• Script: ").append(e.fileName);
+        } else {
+            for (String f : e.features) {
+                sb.append("• ").append(f).append('\n');
+            }
+        }
+        TextView featList = new TextView(this);
+        featList.setText(sb.toString().trim());
+        featList.setTextColor(Color.parseColor("#CBD5E1"));
+        featList.setTextSize(13);
+        featCard.addView(featList);
+        body.addView(featCard);
+
+        sv.addView(body);
+        rootContainer.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setBackgroundColor(Color.parseColor("#111827"));
+        bottom.setPadding(dp(14), dp(10), dp(14), dp(14));
+
+        Button modBtn = new Button(this);
+        modBtn.setText(isDownloaded ? "Dengan Mod (Frida)" : "Unduh & Jalankan dengan Mod");
+        modBtn.setTextColor(Color.WHITE);
+        modBtn.setTextSize(14);
+        modBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        modBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 12));
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, dp(46));
+        mlp.bottomMargin = dp(8);
+        modBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (scriptFile == null) {
+                    downloadMod(e, new Runnable() {
+                        @Override public void run() { showDetail(e); }
+                    });
+                    return;
+                }
+                boolean ok = FridaLoaderHook.prepareActiveScript(scriptFile.getAbsolutePath());
+                FridaLoaderHook.setTargetPackage(e.pkg);
+                if (!ok) {
+                    Toast.makeText(FridaCatalogActivity.this, "Gagal menyiapkan script", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (e.pkg.isEmpty() || !isPkgInstalledInVm(e.pkg)) {
+                    Toast.makeText(FridaCatalogActivity.this, "Script siap! Silakan buka game dari beranda BlackBox.", Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+                BlackBoxCore.get().launchApk(e.pkg, 0);
+            }
+        });
+        bottom.addView(modBtn, mlp);
+
+        Button stdBtn = new Button(this);
+        stdBtn.setText("Standar (Tanpa Mod)");
+        stdBtn.setTextColor(Color.parseColor("#60A5FA"));
+        stdBtn.setTextSize(14);
+        stdBtn.setBackground(cardBg(Color.parseColor("#0B1120"), Color.parseColor("#1D4ED8"), 12));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(44));
+        stdBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                FridaLoaderHook.setTargetPackage("NONE");
+                if (e.pkg.isEmpty() || !isPkgInstalledInVm(e.pkg)) {
+                    Toast.makeText(FridaCatalogActivity.this, "Mode Standar aktif! Buka game dari beranda BlackBox.", Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+                BlackBoxCore.get().launchApk(e.pkg, 0);
+            }
+        });
+        bottom.addView(stdBtn, slp);
+
+        rootContainer.addView(bottom);
+    }
+}
