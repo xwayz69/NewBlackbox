@@ -1,17 +1,18 @@
 package top.niunaijun.blackbox.fake.delegate;
 
+import android.app.IBinderSession;
 import android.app.IServiceConnection;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.IBinder;
 import android.os.RemoteException;
 
+import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
 import black.android.app.BRIServiceConnectionO;
 import top.niunaijun.blackbox.utils.compat.BuildCompat;
-
 
 public class ServiceConnectionDelegate extends IServiceConnection.Stub {
     private static final Map<IBinder, ServiceConnectionDelegate> sServiceConnectDelegate = new HashMap<>();
@@ -59,5 +60,22 @@ public class ServiceConnectionDelegate extends IServiceConnection.Stub {
         } else {
             mConn.connected(name, service);
         }
+    }
+
+    // Android 16 (API 36+) IServiceConnection.connected overload with IBinderSession
+    public void connected(ComponentName name, IBinder service, IBinderSession session, boolean dead) throws RemoteException {
+        try {
+            Method m = mConn.getClass().getMethod(
+                    "connected",
+                    ComponentName.class,
+                    IBinder.class,
+                    IBinderSession.class,
+                    boolean.class
+            );
+            m.invoke(mConn, mComponentName, service, session, dead);
+            return;
+        } catch (Throwable ignored) {
+        }
+        connected(name, service, dead);
     }
 }
