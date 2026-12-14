@@ -20,7 +20,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "dobby.h"
+#ifdef __aarch64__
+#include "And64InlineHook.hpp"
+#endif
 
 #define LOG_TAG "NativeMod"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -272,12 +274,13 @@ void ApplyRules(const std::vector<CfgRule>& rules) {
                     g_Hooks[idx].kind = 1;
                     replaceFn = (void*)Table32::ptrs[idx];
                 }
-                if (DobbyHook((void*)target, replaceFn, &g_Hooks[idx].orig) == 0) {
-                    g_Hooks[idx].installed = true;
-                    LOGI("DobbyHook installed: %s @ 0x%lx", r.id.c_str(), (unsigned long)r.offset);
-                } else {
-                    LOGE("DobbyHook failed: %s @ 0x%lx", r.id.c_str(), (unsigned long)r.offset);
-                }
+#ifdef __aarch64__
+                A64HookFunction((void*)target, replaceFn, &g_Hooks[idx].orig);
+                g_Hooks[idx].installed = true;
+                LOGI("A64Hook installed: %s @ 0x%lx", r.id.c_str(), (unsigned long)r.offset);
+#else
+                LOGE("Inline hook requires arm64-v8a (use patch hex for armeabi-v7a): %s", r.id.c_str());
+#endif
             } else {
                 idx = it->second;
             }
