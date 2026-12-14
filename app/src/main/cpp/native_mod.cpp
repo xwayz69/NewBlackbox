@@ -52,12 +52,37 @@ uintptr_t FindLibraryBase(const char* libName) {
     return base;
 }
 
+void* OpenLibraryNoLoad(const char* libName, char* outPath, size_t outPathSize) {
+    void* h = dlopen(libName, RTLD_NOLOAD);
+    if (h) return h;
+    FILE* fp = fopen("/proc/self/maps", "r");
+    if (fp) {
+        char line[512];
+        while (fgets(line, sizeof(line), fp)) {
+            if (strstr(line, libName)) {
+                char* slash = strchr(line, '/');
+                if (slash) {
+                    size_t len = strcspn(slash, "\r\n");
+                    if (len > 0 && len < outPathSize) {
+                        memcpy(outPath, slash, len);
+                        outPath[len] = '\0';
+                        h = dlopen(outPath, RTLD_NOLOAD);
+                        if (h) break;
+                    }
+                }
+            }
+        }
+        fclose(fp);
+    }
+    return h ? h : RTLD_DEFAULT;
+}
+
 bool IsIl2CppReady(const char* libName) {
     uintptr_t base = FindLibraryBase(libName);
     if (!base) return false;
     if (strcmp(libName, "libil2cpp.so") != 0) return true;
-    void* handle = dlopen("libil2cpp.so", RTLD_NOLOAD);
-    if (!handle) return false;
+    char pathBuf[512] = {0};
+    void* handle = OpenLibraryNoLoad("libil2cpp.so", pathBuf, sizeof(pathBuf));
     typedef void* (*DomainGetFn)();
     DomainGetFn fn = (DomainGetFn)dlsym(handle, "il2cpp_domain_get");
     if (!fn) return false;
@@ -526,17 +551,23 @@ void* ModWorkerThread(void*) {
     std::vector<CfgRule> rules = ReadConfigFile();
     std::string waitLib = rules.empty() ? "libil2cpp.so" : rules[0].lib;
 
-    for (int i = 0; i < 120; ++i) {
+    for (int i = 0; i < 30; ++i) {
         if (IsIl2CppReady(waitLib.c_str())) break;
+        if (i >= 15 && FindLibraryBase(waitLib.c_str()) != 0) break;
         usleep(500000);
     }
-    sleep(2);
+    sleep(1);
 
-    SendBridgeLog("[NativeMod] KittyMemory + A64Hook aktif!");
-    void* il2cppHandle = dlopen("libil2cpp.so", RTLD_NOLOAD);
+    char pathBuf[512] = {0};
+    void* il2cppHandle = OpenLibraryNoLoad("libil2cpp.so", pathBuf, sizeof(pathBuf));
     uintptr_t il2cppBase = FindLibraryBase("libil2cpp.so");
-    bool hasLastIsleEsp = false;
 
+    char initHud[192];
+    snprintf(initHud, sizeof(initHud), "HUD:Init rules=%zu base=0x%lx h=%p",
+             rules.size(), (unsigned long)il2cppBase, il2cppHandle);
+    BridgeSendLine(initHud);
+
+    bool hasLastIsleEsp = false;
     time_t lastMtime = 0;
     while (true) {
         struct stat st{};
@@ -558,6 +589,11 @@ void* ModWorkerThread(void*) {
                 }
                 g_EspEnabled.store(espFlag);
                 g_FovRadius.store(fovVal);
+
+                char cfgHud[192];
+                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d fov=%.2f base=0x%lx",
+                         rules.size(), g_NextHookIdx, (int)espFlag, fovVal, (unsigned long)il2cppBase);
+                BridgeSendLine(cfgHud);
             }
         }
         if (hasLastIsleEsp && g_EspEnabled.load() && il2cppHandle && il2cppBase) {
