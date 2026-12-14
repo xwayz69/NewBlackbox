@@ -162,7 +162,16 @@ struct KittyPatch {
     }
 };
 
-// Dobby dynamic hook slots (up to 32 concurrent hooks from offsets.json)
+void WriteDebugLog(const char* msg) {
+    FILE* fp = fopen("/storage/emulated/0/Documents/frdjs/native_debug.log", "a");
+    if (fp) {
+        fprintf(fp, "%s\n", msg);
+        fclose(fp);
+    }
+    LOGI("%s", msg);
+}
+
+// Dobby/A64 dynamic hook slots (up to 32 concurrent hooks from offsets.json)
 struct HookState {
     void* orig = nullptr;
     std::atomic<bool> enabled{false};
@@ -174,6 +183,8 @@ struct HookState {
 
 constexpr int MAX_HOOKS = 32;
 HookState g_Hooks[MAX_HOOKS];
+std::atomic<int> g_EspHookSlot{-1};
+void TryRunLastIsleEspOnUnityMain();
 
 template <int N>
 void* HookPtrStub(void* a0, void* a1, void* a2, void* a3) {
@@ -186,6 +197,9 @@ void* HookPtrStub(void* a0, void* a1, void* a2, void* a3) {
 
 template <int N>
 float HookFloatStub(void* a0, void* a1, void* a2, void* a3) {
+    if (N == g_EspHookSlot.load(std::memory_order_relaxed)) {
+        TryRunLastIsleEspOnUnityMain();
+    }
     if (g_Hooks[N].enabled.load(std::memory_order_relaxed)) {
         return g_Hooks[N].floatVal.load(std::memory_order_relaxed);
     }
@@ -626,31 +640,31 @@ void QueueBridgeLines(const std::vector<std::string>& lines) {
 
 uintptr_t g_Il2CppBase = 0;
 void* g_Il2CppHandle = nullptr;
-void* (*g_OrigGetMainCam)() = nullptr;
-bool g_CamHookInstalled = false;
 
-void* HookGetMainCam() {
-    void* cam = g_OrigGetMainCam ? g_OrigGetMainCam() : nullptr;
-    if (!cam || !g_EspEnabled.load(std::memory_order_relaxed) || !g_Il2CppBase) {
-        return cam;
-    }
+void TryRunLastIsleEspOnUnityMain() {
+    if (!g_EspEnabled.load(std::memory_order_relaxed) || !g_Il2CppBase) return;
     static thread_local bool inTick = false;
     static long long lastTickMs = 0;
-    if (inTick) return cam;
+    if (inTick) return;
 
     struct timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
     long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-    if (nowMs - lastTickMs < 80) return cam;
+    if (nowMs - lastTickMs < 80) return;
 
     inTick = true;
     lastTickMs = nowMs;
-    LastIsleEspTick(g_Il2CppBase, g_Il2CppHandle, cam);
+    typedef void* (*GetMainCamFn)();
+    auto getMainCam = (GetMainCamFn)(g_Il2CppBase + 0x3CC8B64);
+    void* cam = getMainCam();
+    if (cam) {
+        LastIsleEspTick(g_Il2CppBase, g_Il2CppHandle, cam);
+    }
     inTick = false;
-    return cam;
 }
 
 void* ModWorkerThread(void*) {
+    WriteDebugLog("=== NativeMod Worker Start ===");
     std::vector<CfgRule> rules = ReadConfigFile();
     std::string waitLib = rules.empty() ? "libil2cpp.so" : rules[0].lib;
 
@@ -664,6 +678,11 @@ void* ModWorkerThread(void*) {
     char pathBuf[512] = {0};
     g_Il2CppHandle = OpenLibraryNoLoad("libil2cpp.so", pathBuf, sizeof(pathBuf));
     g_Il2CppBase = FindLibraryBase("libil2cpp.so");
+
+    char initMsg[192];
+    snprintf(initMsg, sizeof(initMsg), "il2cppBase=0x%lx handle=%p rules=%zu",
+             (unsigned long)g_Il2CppBase, g_Il2CppHandle, rules.size());
+    WriteDebugLog(initMsg);
 
     bool hasLastIsleEsp = false;
     time_t lastMtime = 0;
@@ -685,19 +704,17 @@ void* ModWorkerThread(void*) {
                         fovVal = r.enabled ? (float)r.value : 0.0f;
                     }
                 }
+                auto msIt = g_HookIndexMap.find("move_speed");
+                if (msIt != g_HookIndexMap.end()) {
+                    g_EspHookSlot.store(msIt->second, std::memory_order_relaxed);
+                }
                 g_EspEnabled.store(espFlag);
                 g_FovRadius.store(fovVal);
 
-#ifdef __aarch64__
-                if (hasLastIsleEsp && !g_CamHookInstalled && g_Il2CppBase) {
-                    A64HookFunction((void*)(g_Il2CppBase + 0x3CC8B64), (void*)HookGetMainCam, (void**)&g_OrigGetMainCam);
-                    g_CamHookInstalled = true;
-                }
-#endif
-
                 char cfgHud[192];
-                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d fov=%.2f base=0x%lx",
-                         rules.size(), g_NextHookIdx, (int)espFlag, fovVal, (unsigned long)g_Il2CppBase);
+                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d fov=%.2f slot=%d",
+                         rules.size(), g_NextHookIdx, (int)espFlag, fovVal, g_EspHookSlot.load());
+                WriteDebugLog(cfgHud);
                 BridgeSendLine(cfgHud);
             }
         }
