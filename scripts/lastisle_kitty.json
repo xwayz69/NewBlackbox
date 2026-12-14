@@ -1,0 +1,83 @@
+{
+  "lib": "libil2cpp.so",
+  "patches": [
+    {
+      "id": "no_spread",
+      "label": "No Spread (GetBaseSpread = 0)",
+      "type": "hook_ret_float",
+      "offset": "0x251B4A8",
+      "value": 0.0,
+      "enabled": true
+    },
+    {
+      "id": "no_recoil_check",
+      "label": "No Recoil (Skip ClientDoCheck)",
+      "type": "hook_ret_void",
+      "offset": "0x253306C",
+      "enabled": true
+    },
+    {
+      "id": "fast_reload",
+      "label": "Fast Reload (0.2s)",
+      "type": "hook_ret_float",
+      "offset": "0x24FD9EC",
+      "value": 0.2,
+      "enabled": true
+    },
+    {
+      "id": "interrupt_reload",
+      "label": "Interrupt Reloading",
+      "type": "hook_ret_bool",
+      "offset": "0x205AB64",
+      "value": 1,
+      "enabled": true
+    },
+    {
+      "id": "unli_durability_1",
+      "label": "Unlimited Durability (No Drain)",
+      "type": "hook_ret_bool",
+      "offset": "0x1FDD204",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "unli_durability_2",
+      "label": "Skip ReduceDurabilityThisTime",
+      "type": "hook_ret_void",
+      "offset": "0x192C16C",
+      "enabled": true
+    },
+    {
+      "id": "fast_gather_enable",
+      "label": "Fast Gather (Enable On Client)",
+      "type": "hook_ret_bool",
+      "offset": "0x2CDF7AC",
+      "value": 1,
+      "enabled": true
+    },
+    {
+      "id": "fast_gather_time",
+      "label": "Fast Gather Time (0.2s)",
+      "type": "hook_ret_float",
+      "offset": "0x2659820",
+      "value": 0.2,
+      "enabled": true
+    },
+    {
+      "id": "no_fall_damage",
+      "label": "No Fall Damage",
+      "type": "hook_ret_void",
+      "offset": "0x1ED3188",
+      "enabled": true
+    },
+    {
+      "id": "move_speed",
+      "label": "Move Speed Multiplier",
+      "type": "hook_ret_float",
+      "offset": "0x20DCA2C",
+      "value": 1.5,
+      "slider": true,
+      "enabled": false
+    }
+  ]
+}
