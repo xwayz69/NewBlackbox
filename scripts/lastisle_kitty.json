@@ -78,6 +78,22 @@
       "value": 1.5,
       "slider": true,
       "enabled": false
+    },
+    {
+      "id": "esp_overlay",
+      "label": "ESP Player & Monster",
+      "type": "esp_lastisle",
+      "offset": "0x3CC8B64",
+      "enabled": true
+    },
+    {
+      "id": "aim_fov",
+      "label": "Draw Aim FOV Circle",
+      "type": "esp_fov",
+      "offset": "0x3CC8B64",
+      "value": 0.25,
+      "slider": true,
+      "enabled": true
     }
   ]
 }
