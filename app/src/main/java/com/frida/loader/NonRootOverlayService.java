@@ -37,6 +37,7 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -716,7 +717,7 @@ public class NonRootOverlayService extends Service {
         }
         String status = bridgeConnected
                 ? "Bridge: Terhubung (" + jsConfigMap.size() + " fitur)"
-                : "Bridge: Menunggu script JS (" + jsConfigMap.size() + " fitur)";
+                : "Bridge: Menunggu Native Mod (" + jsConfigMap.size() + " fitur)";
         imGuiView.updateMenuData(status, bridgeConnected, sb.toString());
     }
 
@@ -782,15 +783,23 @@ public class NonRootOverlayService extends Service {
     private void startBridgeServer() {
         new Thread(new Runnable() {
             @Override public void run() {
-                try {
-                    bridgeServer = new ServerSocket(BRIDGE_PORT, 16, InetAddress.getByName("127.0.0.1"));
-                    while (running) {
-                        final Socket client = bridgeServer.accept();
-                        new Thread(new Runnable() {
-                            @Override public void run() { handleBridgeClient(client); }
-                        }).start();
+                while (running) {
+                    try {
+                        bridgeServer = new ServerSocket();
+                        bridgeServer.setReuseAddress(true);
+                        bridgeServer.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), BRIDGE_PORT), 16);
+                        while (running) {
+                            final Socket client = bridgeServer.accept();
+                            new Thread(new Runnable() {
+                                @Override public void run() { handleBridgeClient(client); }
+                            }).start();
+                        }
+                    } catch (Exception e) {
+                        appendLog("[Bridge] Bind retry: " + e.getMessage());
+                        try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
+                        try { Thread.sleep(500); } catch (InterruptedException ignored) {}
                     }
-                } catch (Exception ignored) {}
+                }
             }
         }).start();
     }
