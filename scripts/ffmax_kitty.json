@@ -1,0 +1,51 @@
+{
+  "lib": "libil2cpp.so",
+  "patches": [
+    {
+      "id": "esp_overlay",
+      "label": "ESP Enemy Box & HP (Read-Only)",
+      "type": "esp_ffmax",
+      "offset": "0xA0C9ACC",
+      "enabled": true
+    },
+    {
+      "id": "esp_teammate",
+      "label": "ESP Show Teammate",
+      "type": "esp_teammate",
+      "offset": "0x7032608",
+      "enabled": false
+    },
+    {
+      "id": "aim_fov",
+      "label": "Draw Aim FOV Circle",
+      "type": "esp_fov",
+      "offset": "0xA0C9ACC",
+      "value": 0.22,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "aim_assist",
+      "label": "Aim Assist (Closest in FOV)",
+      "type": "aim_assist",
+      "offset": "0xA107704",
+      "enabled": true
+    },
+    {
+      "id": "aim_skip_knocked",
+      "label": "Aim Skip Knocked Enemy",
+      "type": "aim_skip_knocked",
+      "offset": "0x7000800",
+      "enabled": true
+    },
+    {
+      "id": "aim_smooth",
+      "label": "Aim Smoothness",
+      "type": "aim_smooth",
+      "offset": "0xA107704",
+      "value": 0.45,
+      "slider": true,
+      "enabled": true
+    }
+  ]
+}
