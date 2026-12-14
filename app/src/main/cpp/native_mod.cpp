@@ -448,15 +448,13 @@ void BridgeSendLine(const std::string& line) {
     }
 }
 
-void* ResolveElfExport(uintptr_t base, const char* name) {
-    if (!base || !name) return nullptr;
-    const ElfW(Ehdr)* ehdr = (const ElfW(Ehdr)*)base;
-    if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0) return nullptr;
-    const ElfW(Phdr)* phdr = (const ElfW(Phdr)*)(base + ehdr->e_phoff);
+void* ResolveElfExportFromPhdr(uintptr_t base, const ElfW(Phdr)* phdr, int phnum, const char* name) {
+    if (!base || !phdr || !name) return nullptr;
     const ElfW(Dyn)* dyn = nullptr;
-    for (int i = 0; i < ehdr->e_phnum; ++i) {
+    for (int i = 0; i < phnum; ++i) {
         if (phdr[i].p_type == PT_DYNAMIC) {
-            dyn = (const ElfW(Dyn)*)(base + phdr[i].p_vaddr);
+            uintptr_t v = phdr[i].p_vaddr;
+            dyn = (const ElfW(Dyn)*)((v >= base) ? v : (base + v));
             break;
         }
     }
@@ -509,6 +507,33 @@ void* ResolveElfExport(uintptr_t base, const char* name) {
         }
     }
     return nullptr;
+}
+
+void* ResolveElfExport(uintptr_t base, const char* name) {
+    struct PhdrSearch {
+        const char* targetLib;
+        const char* symName;
+        void* result;
+    } ctx{ "libil2cpp.so", name, nullptr };
+
+    dl_iterate_phdr([](struct dl_phdr_info* info, size_t, void* data) -> int {
+        auto* c = (PhdrSearch*)data;
+        if (info->dlpi_name && strstr(info->dlpi_name, c->targetLib)) {
+            void* r = ResolveElfExportFromPhdr(info->dlpi_addr, info->dlpi_phdr, info->dlpi_phnum, c->symName);
+            if (r) {
+                c->result = r;
+                return 1;
+            }
+        }
+        return 0;
+    }, &ctx);
+    if (ctx.result) return ctx.result;
+
+    if (!base || !name) return nullptr;
+    const ElfW(Ehdr)* ehdr = (const ElfW(Ehdr)*)base;
+    if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0) return nullptr;
+    const ElfW(Phdr)* phdr = (const ElfW(Phdr)*)(base + ehdr->e_phoff);
+    return ResolveElfExportFromPhdr(base, phdr, ehdr->e_phnum, name);
 }
 
 void* ResolveIl2CppExport(uintptr_t base, void* handle, const char* name) {
@@ -880,6 +905,13 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             }
         }
     }
+    if (!threadAttached) {
+        static int attachWarnTick = 0;
+        if ((attachWarnTick++ % 50) == 0) {
+            BridgeSendLine("HUD:FFMax | Menunggu attach IL2CPP...\nESP:[]");
+        }
+        return;
+    }
 
     static int versionState = 0; // 0=unchecked, 1=ok, -1=mismatch
     static uintptr_t symGetMainCam = 0;
@@ -891,7 +923,6 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     static uintptr_t symLookRot = 0;
     if (versionState == 0) {
         static long long lastCheckMs = 0;
-        static int checkAttempts = 0;
         struct timespec ts{};
         clock_gettime(CLOCK_MONOTONIC, &ts);
         long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
@@ -899,7 +930,6 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             return;
         }
         lastCheckMs = nowMs;
-        checkAttempts++;
 
         typedef void* (*DomainGetFn)();
         typedef void** (*DomainGetAsmsFn)(void*, size_t*);
@@ -911,45 +941,34 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             if (dom) domainAsms(dom, &asmCount);
         }
         if (asmCount < 15) {
-            if (checkAttempts >= 6) {
-                versionState = 1;
-                BridgeSendLine("HUD:FFMax | Direct 2.133.1...\nESP:[]");
-            } else {
-                BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
-                return;
-            }
-        } else {
-            symGetMainCam = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_main");
-            if (!symGetMainCam) {
-                if (checkAttempts >= 6) {
-                    versionState = 1;
-                    BridgeSendLine("HUD:FFMax | Direct 2.133.1...\nESP:[]");
-                } else {
-                    BridgeSendLine("HUD:FFMax | Menunggu IL2CPP (cam=0)...\nESP:[]");
-                    return;
-                }
-            } else {
-                symW2S = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::WorldToScreenPoint_Injected");
-                symGetCamW = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelWidth");
-                symGetCamH = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelHeight");
-                symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
-                symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
-                symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
-                uintptr_t expectedCam = base + 0xA0C9ACC;
-                uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
-                if (diff > 0x1000) {
-                    versionState = -1;
-                    char msg[160];
-                    snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
-                             (unsigned long)(symGetMainCam - base));
-                    WriteDebugLog(msg);
-                    BridgeSendLine(msg);
-                    return;
-                }
-                versionState = 1;
-                BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
-            }
+            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
+            return;
         }
+
+        symGetMainCam = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_main");
+        if (!symGetMainCam) {
+            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP (cam=0)...\nESP:[]");
+            return;
+        }
+        symW2S = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::WorldToScreenPoint_Injected");
+        symGetCamW = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelWidth");
+        symGetCamH = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelHeight");
+        symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
+        symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
+        symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
+        uintptr_t expectedCam = base + 0xA0C9ACC;
+        uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
+        if (diff > 0x1000) {
+            versionState = -1;
+            char msg[160];
+            snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
+                     (unsigned long)(symGetMainCam - base));
+            WriteDebugLog(msg);
+            BridgeSendLine(msg);
+            return;
+        }
+        versionState = 1;
+        BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
     } else if (versionState < 0) {
         static int warnTick = 0;
         if ((warnTick++ % 50) == 0) {
