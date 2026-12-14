@@ -914,6 +914,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     }
 
     static int versionState = 0; // 0=unchecked, 1=ok, -1=mismatch
+    static uintptr_t realBase = 0;
     static uintptr_t symGetMainCam = 0;
     static uintptr_t symW2S = 0;
     static uintptr_t symGetCamW = 0;
@@ -956,19 +957,29 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
         symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
         symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
-        uintptr_t expectedCam = base + 0xA0C9ACC;
-        uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
-        if (diff > 0x1000) {
-            versionState = -1;
-            char msg[160];
-            snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
-                     (unsigned long)(symGetMainCam - base));
-            WriteDebugLog(msg);
-            BridgeSendLine(msg);
-            return;
+
+        uintptr_t candidateBase = symGetMainCam - 0xA0C9ACC;
+        uint8_t elfMagic[4] = {0};
+        if (SafeReadBytes((const void*)candidateBase, elfMagic, 4) && memcmp(elfMagic, ELFMAG, SELFMAG) == 0) {
+            realBase = candidateBase;
+            versionState = 1;
+            BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
+        } else {
+            uintptr_t expectedCam = base + 0xA0C9ACC;
+            uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
+            if (diff > 0x1000) {
+                versionState = -1;
+                char msg[160];
+                snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
+                         (unsigned long)(symGetMainCam - base));
+                WriteDebugLog(msg);
+                BridgeSendLine(msg);
+                return;
+            }
+            realBase = base;
+            versionState = 1;
+            BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
         }
-        versionState = 1;
-        BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
     } else if (versionState < 0) {
         static int warnTick = 0;
         if ((warnTick++ % 50) == 0) {
@@ -977,6 +988,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         return;
     }
 
+    uintptr_t ffBase = realBase ? realBase : base;
     struct Quat { float x, y, z, w; };
     typedef void* (*GetPtrFn)();
     typedef void* (*GetPtr1Fn)(void*);
@@ -986,19 +998,19 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     typedef void (*GetPosFn)(void*, Vec3*);
     typedef void (*LookRotFn)(const Vec3*, const Vec3*, Quat*);
 
-    auto currentMatchFn = (GetPtrFn)(base + 0x75EBD88);
-    auto getMainCam = (GetPtrFn)(symGetMainCam ? symGetMainCam : (base + 0xA0C9ACC));
-    auto w2s = (W2SFn)(symW2S ? symW2S : (base + 0xA0C9490));
-    auto getCamW = (GetInt1Fn)(symGetCamW ? symGetCamW : (base + 0xA0C8F54));
-    auto getCamH = (GetInt1Fn)(symGetCamH ? symGetCamH : (base + 0xA0C8F90));
-    auto getTr = (GetPtr1Fn)(symGetTr ? symGetTr : (base + 0xA1116F8));
-    auto getPos = (GetPosFn)(symGetPos ? symGetPos : (base + 0xA11FC4C));
-    auto lookRotation = (LookRotFn)(symLookRot ? symLookRot : (base + 0xA107704));
-    auto isLocalPlayer = (GetInt1Fn)(base + 0x6FE2244);
-    auto isLocalTeammate = (GetInt2Fn)(base + 0x7032608);
-    auto getCurHp = (GetInt1Fn)(base + 0x707E2E4);
-    auto getMaxHp = (GetInt1Fn)(base + 0x6FF81B8);
-    auto getHeadTf = (GetPtr1Fn)(base + 0x7099FBC);
+    auto currentMatchFn = (GetPtrFn)(ffBase + 0x75EBD88);
+    auto getMainCam = (GetPtrFn)(symGetMainCam ? symGetMainCam : (ffBase + 0xA0C9ACC));
+    auto w2s = (W2SFn)(symW2S ? symW2S : (ffBase + 0xA0C9490));
+    auto getCamW = (GetInt1Fn)(symGetCamW ? symGetCamW : (ffBase + 0xA0C8F54));
+    auto getCamH = (GetInt1Fn)(symGetCamH ? symGetCamH : (ffBase + 0xA0C8F90));
+    auto getTr = (GetPtr1Fn)(symGetTr ? symGetTr : (ffBase + 0xA1116F8));
+    auto getPos = (GetPosFn)(symGetPos ? symGetPos : (ffBase + 0xA11FC4C));
+    auto lookRotation = (LookRotFn)(symLookRot ? symLookRot : (ffBase + 0xA107704));
+    auto isLocalPlayer = (GetInt1Fn)(ffBase + 0x6FE2244);
+    auto isLocalTeammate = (GetInt2Fn)(ffBase + 0x7032608);
+    auto getCurHp = (GetInt1Fn)(ffBase + 0x707E2E4);
+    auto getMaxHp = (GetInt1Fn)(ffBase + 0x6FF81B8);
+    auto getHeadTf = (GetPtr1Fn)(ffBase + 0x7099FBC);
 
     auto validPtr = [](void* p) -> bool {
         uintptr_t v = (uintptr_t)p;
