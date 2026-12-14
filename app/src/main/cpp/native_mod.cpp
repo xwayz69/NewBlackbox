@@ -293,6 +293,9 @@ void ApplyRules(const std::vector<CfgRule>& rules) {
     char pbuf[512] = {0};
     void* il2cppH = OpenLibraryNoLoad("libil2cpp.so", pbuf, sizeof(pbuf));
     for (const auto& r : rules) {
+        if (!r.enabled && g_Patches.find(r.id) == g_Patches.end() && g_HookIndexMap.find(r.id) == g_HookIndexMap.end()) {
+            continue;
+        }
         uintptr_t endAddr = 0;
         uintptr_t base = FindLibraryRange(r.lib.c_str(), &endAddr);
         if (!base) continue;
