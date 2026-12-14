@@ -54,37 +54,16 @@ double NowSeconds() {
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 }
 
-void ApplyModernStyle() {
-    ImGui::StyleColorsDark();
+void ApplyAideStyle(float scale) {
+    ImGui::StyleColorsLight();
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 12.0f;
-    style.FrameRounding = 8.0f;
-    style.GrabRounding = 8.0f;
-    style.ScrollbarRounding = 8.0f;
-    style.WindowBorderSize = 1.5f;
-    style.FrameBorderSize = 0.0f;
-    style.ItemSpacing = ImVec2(10.0f, 10.0f);
-    style.FramePadding = ImVec2(10.0f, 8.0f);
-    style.WindowPadding = ImVec2(14.0f, 12.0f);
-    style.ScrollbarSize = 18.0f;
-    style.GrabMinSize = 22.0f;
-
-    ImVec4* c = style.Colors;
-    c[ImGuiCol_WindowBg] = ImVec4(0.06f, 0.08f, 0.13f, 0.94f);
-    c[ImGuiCol_Border] = ImVec4(0.86f, 0.15f, 0.15f, 0.75f);
-    c[ImGuiCol_TitleBg] = ImVec4(0.27f, 0.04f, 0.04f, 1.00f);
-    c[ImGuiCol_TitleBgActive] = ImVec4(0.50f, 0.11f, 0.11f, 1.00f);
-    c[ImGuiCol_FrameBg] = ImVec4(0.12f, 0.16f, 0.24f, 1.00f);
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.18f, 0.24f, 0.35f, 1.00f);
-    c[ImGuiCol_FrameBgActive] = ImVec4(0.22f, 0.30f, 0.44f, 1.00f);
-    c[ImGuiCol_CheckMark] = ImVec4(0.20f, 0.83f, 0.60f, 1.00f);
-    c[ImGuiCol_SliderGrab] = ImVec4(0.94f, 0.27f, 0.27f, 1.00f);
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.98f, 0.45f, 0.45f, 1.00f);
-    c[ImGuiCol_Button] = ImVec4(0.12f, 0.23f, 0.42f, 1.00f);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.16f, 0.32f, 0.56f, 1.00f);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.09f, 0.18f, 0.34f, 1.00f);
-    c[ImGuiCol_Header] = ImVec4(0.50f, 0.11f, 0.11f, 0.80f);
-    c[ImGuiCol_Separator] = ImVec4(0.25f, 0.30f, 0.40f, 0.70f);
+    style.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+    style.FrameRounding = 6.0f;
+    style.GrabRounding = 6.0f;
+    style.WindowRounding = 8.0f;
+    style.ScrollbarRounding = 6.0f;
+    style.TouchExtraPadding = ImVec2(4.0f, 4.0f);
+    style.ScaleAllSizes(std::max(1.0f, scale * 0.55f));
 }
 
 void ShutdownLocked() {
@@ -99,6 +78,7 @@ void ShutdownLocked() {
 }
 
 void RenderMenuLocked() {
+    ImGuiIO& io = ImGui::GetIO();
     float w = (g_Width > 0) ? (float)g_Width : 720.0f;
     float h = (g_Height > 0) ? (float)g_Height : 900.0f;
 
@@ -107,30 +87,24 @@ void RenderMenuLocked() {
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoCollapse |
-                             ImGuiWindowFlags_NoTitleBar;
+                             ImGuiWindowFlags_NoCollapse;
 
-    if (ImGui::Begin("FridaImGuiMenu", nullptr, flags)) {
-        // Header bar
-        ImGui::TextColored(ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "Frida-Injektor");
-        ImGui::SameLine();
-        ImGui::TextDisabled("• ImGui");
-
-        float closeBtnW = 88.0f * (g_Scale / 2.5f);
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - closeBtnW + ImGui::GetCursorPosX());
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.60f, 0.11f, 0.11f, 1.0f));
-        if (ImGui::Button("Tutup", ImVec2(closeBtnW, 0))) {
-            g_EventQueue.push_back("action|close|0");
-        }
-        ImGui::PopStyleColor();
+    if (ImGui::Begin("Dear ImGui (Frida + Kitty)", nullptr, flags)) {
+        ImGui::Text("Viewport: %dx%d (scale %.2f)", g_Width, g_Height, g_Scale);
+        float frameMs = (io.Framerate > 0.0f) ? (1000.0f / io.Framerate) : 0.0f;
+        ImGui::Text("Frame: %.2f ms (%.1f FPS)", frameMs, io.Framerate);
 
         ImVec4 statusColor = g_Connected
-                ? ImVec4(0.20f, 0.83f, 0.60f, 1.0f)
-                : ImVec4(0.98f, 0.75f, 0.14f, 1.0f);
+                ? ImVec4(0.05f, 0.55f, 0.25f, 1.0f)
+                : ImVec4(0.75f, 0.45f, 0.00f, 1.0f);
         ImGui::TextColored(statusColor, "%s", g_StatusText.c_str());
 
-        if (ImGui::Button("Buka Katalog Game", ImVec2(-1, 0))) {
+        if (ImGui::Button("Katalog Game")) {
             g_EventQueue.push_back("action|catalog|0");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Minimize Menu")) {
+            g_EventQueue.push_back("action|close|0");
         }
 
         ImGui::Separator();
@@ -138,7 +112,7 @@ void RenderMenuLocked() {
         ImGui::BeginChild("ModScrollArea", ImVec2(0, 0), false);
         if (g_Items.empty()) {
             ImGui::Spacing();
-            ImGui::TextWrapped("Menunggu script Frida terhubung...\nJalankan game lewat katalog 'Dengan Mod (Frida)' lalu tunggu beberapa detik.");
+            ImGui::TextWrapped("Menunggu koneksi mod...\nJalankan game lewat katalog 'Dengan Mod' lalu tunggu beberapa detik.");
         } else {
             for (size_t i = 0; i < g_Items.size(); ++i) {
                 MenuItem& item = g_Items[i];
@@ -196,7 +170,7 @@ Java_com_frida_loader_ImGuiOverlayView_nativeInit(JNIEnv* env, jclass, jfloat de
     io.IniFilename = nullptr;
 
     g_Scale = std::max(1.8f, std::min(3.5f, (float)density));
-    ApplyModernStyle();
+    ApplyAideStyle(g_Scale);
 
     ImFontConfig cfg;
     cfg.SizePixels = 14.0f * g_Scale;
