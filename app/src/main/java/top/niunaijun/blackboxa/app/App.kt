@@ -1,50 +1,112 @@
-name: Build BlackBox Frida Loader (Non-Root)
+package top.niunaijun.blackboxa.app
 
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main, master ]
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.util.Log
+import com.frida.loader.FridaLoaderHook
+import com.frida.loader.NonRootOverlayService
+import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
+class App : Application() {
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-          cache: 'gradle'
+    companion object {
 
-      - name: Accept Android SDK licenses
-        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+        @SuppressLint("StaticFieldLeak")
+        @Volatile
+        private lateinit var mContext: Context
 
-      - name: Download Frida Gadget (ARM64)
-        run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          curl -L "https://github.com/frida/frida/releases/download/16.7.19/frida-gadget-16.7.19-android-arm64.so.xz" -o gadget.so.xz
-          unxz -f gadget.so.xz
-          mv gadget.so app/src/main/jniLibs/arm64-v8a/libloader_rt.so
-          printf '{\n  "interaction": {\n    "type": "script",\n    "path": "/data/user/0/top.niunaijun.blackbox/files/active_loader.js",\n    "on_change": "reload"\n  }\n}\n' > app/src/main/jniLibs/arm64-v8a/libloader_rt.config.so
+        @JvmStatic
+        fun getContext(): Context {
+            return mContext
+        }
+    }
 
-      - name: Download microG APKs (GmsCore, GsfProxy, FakeStore)
-        run: |
-          mkdir -p app/src/main/assets/microg
-          curl -fL "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" -o app/src/main/assets/microg/GmsCore.apk
-          curl -fL "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" -o app/src/main/assets/microg/FakeStore.apk
-          curl -fL "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" -o app/src/main/assets/microg/GsfProxy.apk
+    override fun attachBaseContext(base: Context?) {
+        try {
+            super.attachBaseContext(base)
 
-      - name: Grant gradlew execute permission
-        run: chmod +x ./gradlew
+            try {
+                BlackBoxCore.get().closeCodeInit()
+            } catch (e: Exception) {
+                Log.e("App", "Error in closeCodeInit: ${e.message}")
+            }
 
-      - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+            try {
+                BlackBoxCore.get().onBeforeMainApplicationAttach(this, base)
+            } catch (e: Exception) {
+                Log.e("App", "Error in onBeforeMainApplicationAttach: ${e.message}")
+            }
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: BlackBox-Frida-Loader-APK
-          path: app/build/outputs/apk/debug/*.apk
+            mContext = base!!
+
+            try {
+                AppManager.doAttachBaseContext(base)
+            } catch (e: Exception) {
+                Log.e("App", "Error in doAttachBaseContext: ${e.message}")
+            }
+
+            try {
+                BlackBoxCore.get().onAfterMainApplicationAttach(this, base)
+            } catch (e: Exception) {
+                Log.e("App", "Error in onAfterMainApplicationAttach: ${e.message}")
+            }
+        } catch (e: Exception) {
+            Log.e("App", "Critical error in attachBaseContext: ${e.message}")
+            if (base != null) {
+                mContext = base
+            }
+        }
+    }
+
+    override fun onCreate() {
+        try {
+            super.onCreate()
+            AppManager.doOnCreate(mContext)
+            initFridaNonRootLoader()
+        } catch (e: Exception) {
+            Log.e("App", "Error in onCreate: ${e.message}")
+        }
+    }
+
+    private fun initFridaNonRootLoader() {
+        try {
+            BlackBoxCore.get().addAppLifecycleCallback(object : AppLifecycleCallback() {
+                private var targetPackage: String? = null
+                private var gadgetScheduled = false
+
+                override fun beforeCreateApplication(
+                    packageName: String?,
+                    processName: String?,
+                    context: Context?,
+                    userId: Int
+                ) {
+                    if (packageName != null && (processName == packageName || (processName != null && !processName.contains(":")))) {
+                        targetPackage = packageName
+                    }
+                }
+
+                override fun onActivityResumed(activity: Activity) {
+                    val pkg = targetPackage
+                    if (!gadgetScheduled && pkg != null && !BlackBoxCore.get().isMainProcess) {
+                        gadgetScheduled = true
+                        Log.d("FridaLoader", "Scheduling Frida Gadget for $pkg on first resume")
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            Log.d("FridaLoader", "Loading Frida Gadget for $pkg")
+                            FridaLoaderHook.loadFridaGadget(pkg)
+                        }, 2500L)
+                    }
+                }
+            })
+        } catch (e: Exception) {
+            Log.e("FridaLoader", "Error in initFridaNonRootLoader: ${e.message}")
+        }
+    }
+}
