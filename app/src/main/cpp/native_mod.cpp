@@ -35,22 +35,28 @@ namespace {
 const char* CFG_PATH = "/data/user/0/top.niunaijun.blackbox/files/active_native.cfg";
 const int BRIDGE_PORT = 27052;
 
-uintptr_t FindLibraryBase(const char* libName) {
+uintptr_t FindLibraryRange(const char* libName, uintptr_t* outEnd) {
     FILE* fp = fopen("/proc/self/maps", "r");
     if (!fp) return 0;
     char line[512];
     uintptr_t base = 0;
+    uintptr_t endMax = 0;
     while (fgets(line, sizeof(line), fp)) {
         if (strstr(line, libName)) {
-            unsigned long start = 0;
-            if (sscanf(line, "%lx-", &start) == 1) {
-                base = (uintptr_t)start;
-                break;
+            unsigned long start = 0, end = 0;
+            if (sscanf(line, "%lx-%lx", &start, &end) == 2) {
+                if (!base) base = (uintptr_t)start;
+                if ((uintptr_t)end > endMax) endMax = (uintptr_t)end;
             }
         }
     }
     fclose(fp);
+    if (outEnd) *outEnd = endMax;
     return base;
+}
+
+uintptr_t FindLibraryBase(const char* libName) {
+    return FindLibraryRange(libName, nullptr);
 }
 
 void* OpenLibraryNoLoad(const char* libName, char* outPath, size_t outPathSize) {
@@ -115,6 +121,7 @@ bool WriteProtectedMemory(uintptr_t addr, const void* data, size_t len) {
     }
     memcpy((void*)addr, data, len);
     __builtin___clear_cache((char*)addr, (char*)(addr + len));
+    mprotect((void*)pageStart, protLen, PROT_READ | PROT_EXEC);
     return true;
 }
 
@@ -163,7 +170,7 @@ struct KittyPatch {
 };
 
 void WriteDebugLog(const char* msg) {
-    FILE* fp = fopen("/storage/emulated/0/Documents/frdjs/native_debug.log", "a");
+    FILE* fp = fopen("/data/user/0/top.niunaijun.blackbox/files/native_debug.log", "a");
     if (fp) {
         fprintf(fp, "%s\n", msg);
         fclose(fp);
@@ -185,6 +192,7 @@ constexpr int MAX_HOOKS = 32;
 HookState g_Hooks[MAX_HOOKS];
 std::atomic<int> g_EspHookSlot{-1};
 void TryRunLastIsleEspOnUnityMain();
+uintptr_t ResolveIl2CppMethodBySym(uintptr_t base, void* handle, const std::string& symSpec);
 
 template <int N>
 void* HookPtrStub(void* a0, void* a1, void* a2, void* a3) {
@@ -241,6 +249,7 @@ struct CfgRule {
     std::string label;
     std::string type;
     std::string lib;
+    std::string offsetStr;
     uintptr_t offset = 0;
     std::string hex;
     double value = 0.0;
@@ -264,7 +273,10 @@ std::vector<CfgRule> ReadConfigFile() {
         r.label = cols[1];
         r.type = cols[2];
         r.lib = cols[3].empty() ? "libil2cpp.so" : cols[3];
-        r.offset = (uintptr_t)strtoull(cols[4].c_str(), nullptr, 0);
+        r.offsetStr = cols[4];
+        if (r.offsetStr.rfind("sym:", 0) != 0) {
+            r.offset = (uintptr_t)strtoull(r.offsetStr.c_str(), nullptr, 0);
+        }
         r.hex = cols[5];
         r.value = strtod(cols[6].c_str(), nullptr);
         r.enabled = (cols[7] == "1" || cols[7] == "true");
@@ -278,11 +290,25 @@ std::unordered_map<std::string, int> g_HookIndexMap;
 int g_NextHookIdx = 0;
 
 void ApplyRules(const std::vector<CfgRule>& rules) {
+    char pbuf[512] = {0};
+    void* il2cppH = OpenLibraryNoLoad("libil2cpp.so", pbuf, sizeof(pbuf));
     for (const auto& r : rules) {
-        if (r.offset == 0) continue;
-        uintptr_t base = FindLibraryBase(r.lib.c_str());
+        uintptr_t endAddr = 0;
+        uintptr_t base = FindLibraryRange(r.lib.c_str(), &endAddr);
         if (!base) continue;
-        uintptr_t target = base + r.offset;
+
+        uintptr_t target = 0;
+        if (r.offsetStr.rfind("sym:", 0) == 0) {
+            target = ResolveIl2CppMethodBySym(base, il2cppH, r.offsetStr.substr(4));
+        } else if (r.offset != 0) {
+            target = base + r.offset;
+        }
+        if (!target || target < base || (endAddr && target >= endAddr)) {
+            char warn[160];
+            snprintf(warn, sizeof(warn), "Skip invalid target %s (%s)", r.id.c_str(), r.offsetStr.c_str());
+            WriteDebugLog(warn);
+            continue;
+        }
 
         if (r.type == "patch") {
             auto it = g_Patches.find(r.id);
@@ -481,6 +507,62 @@ void* FindCSharpSystemType(uintptr_t base, void* il2cppHandle, const char* class
     void* type = classGetType(klass);
     if (!type) return nullptr;
     return typeGetObj(type);
+}
+
+uintptr_t ResolveIl2CppMethodBySym(uintptr_t base, void* handle, const std::string& symSpec) {
+    size_t sep = symSpec.find("::");
+    if (sep == std::string::npos) return 0;
+    std::string fullCls = symSpec.substr(0, sep);
+    std::string methodName = symSpec.substr(sep + 2);
+    std::string ns, cls;
+    size_t dot = fullCls.rfind('.');
+    if (dot != std::string::npos) {
+        ns = fullCls.substr(0, dot);
+        cls = fullCls.substr(dot + 1);
+    } else {
+        cls = fullCls;
+    }
+
+    typedef void* (*DomainGetFn)();
+    typedef void* (*ThreadAttachFn)(void*);
+    typedef void** (*DomainGetAsmsFn)(void*, size_t*);
+    typedef void* (*AsmGetImgFn)(void*);
+    typedef void* (*ClassFromNameFn)(void*, const char*, const char*);
+    typedef void* (*GetMethodsFn)(void*, void**);
+    typedef const char* (*MethodGetNameFn)(void*);
+
+    auto domainGet = (DomainGetFn)ResolveIl2CppExport(base, handle, "il2cpp_domain_get");
+    auto threadAttach = (ThreadAttachFn)ResolveIl2CppExport(base, handle, "il2cpp_thread_attach");
+    auto domainAsms = (DomainGetAsmsFn)ResolveIl2CppExport(base, handle, "il2cpp_domain_get_assemblies");
+    auto asmImg = (AsmGetImgFn)ResolveIl2CppExport(base, handle, "il2cpp_assembly_get_image");
+    auto classFromName = (ClassFromNameFn)ResolveIl2CppExport(base, handle, "il2cpp_class_from_name");
+    auto getMethods = (GetMethodsFn)ResolveIl2CppExport(base, handle, "il2cpp_class_get_methods");
+    auto methodGetName = (MethodGetNameFn)ResolveIl2CppExport(base, handle, "il2cpp_method_get_name");
+    if (!domainGet || !domainAsms || !asmImg || !classFromName || !getMethods || !methodGetName) {
+        return 0;
+    }
+    void* dom = domainGet();
+    if (!dom) return 0;
+    if (threadAttach) threadAttach(dom);
+
+    size_t cnt = 0;
+    void** asms = domainAsms(dom, &cnt);
+    for (size_t i = 0; i < cnt; ++i) {
+        void* img = asmImg(asms[i]);
+        if (!img) continue;
+        void* klass = classFromName(img, ns.c_str(), cls.c_str());
+        if (!klass) continue;
+        void* iter = nullptr;
+        void* m = nullptr;
+        while ((m = getMethods(klass, &iter)) != nullptr) {
+            const char* mn = methodGetName(m);
+            if (mn && methodName == mn) {
+                uintptr_t fnPtr = *(uintptr_t*)m;
+                if (fnPtr) return fnPtr;
+            }
+        }
+    }
+    return 0;
 }
 
 void QueueBridgeLines(const std::vector<std::string>& lines);
