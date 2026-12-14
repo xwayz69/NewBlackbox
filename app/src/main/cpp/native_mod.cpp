@@ -886,17 +886,40 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     static uintptr_t symGetPos = 0;
     static uintptr_t symLookRot = 0;
     if (versionState == 0) {
+        static long long lastCheckMs = 0;
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+        if (nowMs - lastCheckMs < 1000) {
+            return;
+        }
+        lastCheckMs = nowMs;
+
+        typedef void* (*DomainGetFn)();
+        typedef void** (*DomainGetAsmsFn)(void*, size_t*);
+        auto domainGet = (DomainGetFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_domain_get");
+        auto domainAsms = (DomainGetAsmsFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_domain_get_assemblies");
+        size_t asmCount = 0;
+        if (domainGet && domainAsms) {
+            void* dom = domainGet();
+            if (dom) domainAsms(dom, &asmCount);
+        }
+        if (asmCount < 15) {
+            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
+            return;
+        }
+
         symGetMainCam = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_main");
+        if (!symGetMainCam) {
+            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP (cam=0)...\nESP:[]");
+            return;
+        }
         symW2S = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::WorldToScreenPoint_Injected");
         symGetCamW = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelWidth");
         symGetCamH = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelHeight");
         symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
         symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
         symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
-        if (!symGetMainCam) {
-            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
-            return;
-        }
         uintptr_t expectedCam = base + 0xA0C9ACC;
         uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
         if (diff > 0x1000) {
@@ -909,6 +932,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             return;
         }
         versionState = 1;
+        BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
     } else if (versionState < 0) {
         static int warnTick = 0;
         if ((warnTick++ % 50) == 0) {
