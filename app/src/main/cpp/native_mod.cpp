@@ -771,7 +771,17 @@ void* ModWorkerThread(void*) {
 
     bool hasLastIsleEsp = false;
     time_t lastMtime = 0;
+    int reconnectTicks = 0;
+    EnsureBridgeConnected();
     while (true) {
+        if (g_BridgeSock < 0) {
+            if (++reconnectTicks >= 33) {
+                reconnectTicks = 0;
+                EnsureBridgeConnected();
+            }
+        } else {
+            reconnectTicks = 0;
+        }
         struct stat st{};
         if (stat(CFG_PATH, &st) == 0) {
             if (st.st_mtime != lastMtime) {
