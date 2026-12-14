@@ -30,6 +30,13 @@ jobs:
           mv gadget.so app/src/main/jniLibs/arm64-v8a/libloader_rt.so
           printf '{\n  "interaction": {\n    "type": "script",\n    "path": "/data/user/0/top.niunaijun.blackbox/files/active_loader.js",\n    "on_change": "reload"\n  }\n}\n' > app/src/main/jniLibs/arm64-v8a/libloader_rt.config.so
 
+      - name: Download microG APKs (GmsCore, GsfProxy, FakeStore)
+        run: |
+          mkdir -p app/src/main/assets/microg
+          curl -fL "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" -o app/src/main/assets/microg/GmsCore.apk
+          curl -fL "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" -o app/src/main/assets/microg/FakeStore.apk
+          curl -fL "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" -o app/src/main/assets/microg/GsfProxy.apk
+
       - name: Grant gradlew execute permission
         run: chmod +x ./gradlew
 
