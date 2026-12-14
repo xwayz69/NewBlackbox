@@ -274,13 +274,21 @@ public class FridaCatalogActivity extends Activity {
         return true;
     }
 
-    private boolean microgVerifiedThisSession = false;
+    private static final String KEY_MICROG_VERIFIED = "microg_verified_v2";
+
+    private boolean isMicrogVerified() {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_MICROG_VERIFIED, false);
+    }
+
+    private void setMicrogVerified(boolean verified) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(KEY_MICROG_VERIFIED, verified).apply();
+    }
 
     private boolean areAllSetupReady() {
         return hasNotificationPermission()
                 && hasOverlayPermission()
                 && hasStoragePermission()
-                && microgVerifiedThisSession
+                && isMicrogVerified()
                 && isPkgInstalledInVm("com.google.android.gms")
                 && isPkgInstalledInVm("com.android.vending");
     }
@@ -324,7 +332,7 @@ public class FridaCatalogActivity extends Activity {
         final boolean notifOk = hasNotificationPermission();
         final boolean overlayOk = hasOverlayPermission();
         final boolean storageOk = hasStoragePermission();
-        final boolean gmsOk = microgVerifiedThisSession
+        final boolean gmsOk = isMicrogVerified()
                 && isPkgInstalledInVm("com.google.android.gms")
                 && isPkgInstalledInVm("com.android.vending");
 
@@ -1455,13 +1463,13 @@ public class FridaCatalogActivity extends Activity {
         }
         for (int i = 0; i < 8; i++) {
             if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
-                microgVerifiedThisSession = true;
+                setMicrogVerified(true);
                 return true;
             }
             try { Thread.sleep(250); } catch (InterruptedException ignored) {}
         }
         boolean ok = isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending");
-        microgVerifiedThisSession = ok;
+        setMicrogVerified(ok);
         return ok;
     }
 
