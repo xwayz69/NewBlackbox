@@ -1131,56 +1131,18 @@ public class FridaCatalogActivity extends Activity {
     }
 
     private boolean ensureMicroGInstalledSync() {
-        if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
+        if (isPkgInstalledInVm("com.google.android.gms")) {
             return true;
         }
-        boolean anyInstalled = false;
-        String[][] apks = new String[][] {
-                { "GsfProxy.apk", "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" },
-                { "GmsCore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" },
-                { "FakeStore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" }
-        };
-        File cacheDir = new File(getFilesDir(), "microg");
-        if (!cacheDir.exists()) cacheDir.mkdirs();
-        for (int i = 0; i < apks.length; i++) {
-            String name = apks[i][0];
-            String url = apks[i][1];
-            String stepLabel = "(" + (i + 1) + "/" + apks.length + ")";
-            File out = new File(cacheDir, name);
-            if (!out.exists() || out.length() == 0) {
-                boolean copiedFromAsset = false;
-                try (InputStream is = getAssets().open("microg/" + name);
-                     FileOutputStream fos = new FileOutputStream(out, false)) {
-                    byte[] buf = new byte[16384];
-                    int n;
-                    while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
-                    fos.flush();
-                    copiedFromAsset = true;
-                } catch (Throwable ignored) {
-                }
-                if (!copiedFromAsset) {
-                    showProgress("Menyiapkan Google Services (microG)", "Mengunduh " + name + " " + stepLabel + "...", 0, "Menghubungkan ke server...");
-                    downloadBinaryTo(url, out, "Menyiapkan Google Services (microG)", "Mengunduh " + name + " " + stepLabel + "...");
-                }
+        showProgress("Menyiapkan Google Services", "Mengaktifkan GMS bawaan VM...", -1, "Menghubungkan Google Play Services HP ke VM...");
+        try {
+            InstallResult gmsRes = BlackBoxCore.get().installGms(0);
+            if (gmsRes != null && gmsRes.success) {
+                return true;
             }
-            if (out.exists() && out.length() > 0) {
-                showProgress("Menyiapkan Google Services (microG)", "Menginstall " + name + " ke VM " + stepLabel + "...", -1, "Memasang komponen ke ruang virtual...");
-                try {
-                    InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
-                    if (res != null && res.success) anyInstalled = true;
-                } catch (Throwable ignored) {
-                }
-            }
+        } catch (Throwable ignored) {
         }
-        if (!isPkgInstalledInVm("com.google.android.gms")) {
-            showProgress("Menyiapkan Google Services (microG)", "Mengaktifkan GMS bawaan VM...", -1, "Sinkronisasi layanan Google...");
-            try {
-                InstallResult gmsRes = BlackBoxCore.get().installGms(0);
-                if (gmsRes != null && gmsRes.success) anyInstalled = true;
-            } catch (Throwable ignored) {
-            }
-        }
-        return isPkgInstalledInVm("com.google.android.gms") || anyInstalled;
+        return isPkgInstalledInVm("com.google.android.gms");
     }
 
     private void ensureInstalledAndLaunch(final String pkg, final Button btn, final String originalText, final boolean withMod) {
