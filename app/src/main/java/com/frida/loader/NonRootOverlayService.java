@@ -101,7 +101,8 @@ public class NonRootOverlayService extends Service {
                     List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
                     if (procs != null) {
                         for (ActivityManager.RunningAppProcessInfo p : procs) {
-                            if (p.processName != null && p.processName.contains(":p")) {
+                            if (p.processName != null && p.processName.contains(":p")
+                                    && p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE) {
                                 hasVirtual = true;
                                 break;
                             }
@@ -112,13 +113,19 @@ public class NonRootOverlayService extends Service {
             }
             if (hasVirtual) {
                 sawVirtualProcess = true;
-            } else if (sawVirtualProcess || (System.currentTimeMillis() - startTimeMs > 12000L)) {
+            } else if (sawVirtualProcess || (System.currentTimeMillis() - startTimeMs > 10000L)) {
                 stopSelf();
                 return;
             }
             mainHandler.postDelayed(this, 2000L);
         }
     };
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -414,13 +421,14 @@ public class NonRootOverlayService extends Service {
                 }
 
                 @Override public void onSlider(String id, float value) {
-                    boolean isFrac = id.contains("FOV") || id.contains("SMOOTH") || value <= 1.0f;
-                    boolean isDist = !isFrac && id.contains("DISTANCE");
+                    String upper = id.toUpperCase(Locale.US);
+                    boolean isFrac = upper.contains("FOV") || upper.contains("SMOOTH") || value <= 1.0f;
+                    boolean isDist = !isFrac && upper.contains("DISTANCE");
                     String formatted = isFrac
                             ? String.format(Locale.US, "%.2f", value)
                             : (isDist ? String.valueOf(Math.round(value)) : String.format(Locale.US, "%.1f", value));
                     jsConfigMap.put(id, formatted);
-                    if ("AIM_FOV".equals(id) && espView != null) {
+                    if (upper.contains("FOV") && espView != null) {
                         espView.setFovRadius(value);
                     }
                     mainHandler.removeCallbacks(debouncedSaveRunnable);
@@ -430,6 +438,8 @@ public class NonRootOverlayService extends Service {
                 @Override public void onAction(String action) {
                     if ("close".equals(action)) {
                         imGuiView.setVisibility(View.GONE);
+                    } else if ("stop".equals(action)) {
+                        stopSelf();
                     } else if ("catalog".equals(action)) {
                         Intent i = new Intent(NonRootOverlayService.this, FridaCatalogActivity.class);
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -567,7 +577,7 @@ public class NonRootOverlayService extends Service {
                         org.json.JSONObject o = arr.getJSONObject(i);
                         String id = o.optString("id", "p" + i);
                         String type = o.optString("type", "patch");
-                        if ("hook_ret_int".equals(type) || "hook_ret_float".equals(type)) {
+                        if ("hook_ret_int".equals(type) || "hook_ret_float".equals(type) || "esp_fov".equals(type)) {
                             if (o.has("slider") && o.optBoolean("slider", false)) {
                                 jsConfigMap.put(id, String.valueOf(o.optDouble("value", 1.0)));
                             } else {
@@ -690,11 +700,15 @@ public class NonRootOverlayService extends Service {
             } else {
                 double parsed = 1.0;
                 try { parsed = Double.parseDouble(val); } catch (Exception ignored) {}
-                boolean isFrac = key.contains("FOV") || key.contains("SMOOTH") || parsed <= 1.0;
-                boolean isDist = !isFrac && key.contains("DISTANCE");
+                String upper = key.toUpperCase(Locale.US);
+                boolean isFrac = upper.contains("FOV") || upper.contains("SMOOTH") || parsed <= 1.0;
+                boolean isDist = !isFrac && upper.contains("DISTANCE");
                 double minVal = isFrac ? 0.05 : (isDist ? 20.0 : 0.5);
                 double stepVal = isFrac ? 0.01 : (isDist ? 10.0 : 0.5);
                 double maxVal = isFrac ? 1.0 : (isDist ? 500.0 : 50.0);
+                if (upper.contains("FOV") && espView != null) {
+                    espView.setFovRadius((float) parsed);
+                }
                 sb.append(key).append("\t").append(key).append("\tslider\t")
                         .append(val).append("\t").append(minVal).append("\t")
                         .append(maxVal).append("\t").append(stepVal).append("\n");
