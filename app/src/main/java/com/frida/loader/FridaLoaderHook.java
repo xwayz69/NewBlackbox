@@ -188,36 +188,19 @@ public class FridaLoaderHook {
             return;
         }
         File nativeCfg = new File(ACTIVE_NATIVE_CFG);
-        if (nativeCfg.exists()) {
-            try {
-                sendHookLog("[Hook] Memuat libnative_mod.so (Kitty+Dobby)...");
-                System.loadLibrary("native_mod");
-                loaded = true;
-                Log.i(TAG, "native_mod berhasil dimuat.");
-                sendHookLog("[Hook] libnative_mod.so BERHASIL dimuat!");
-            } catch (Throwable t) {
-                Log.e(TAG, "Gagal memuat native_mod: " + t.getMessage());
-                sendHookLog("[Hook ERR] " + t.getClass().getSimpleName() + ": " + t.getMessage());
-            }
+        if (!nativeCfg.exists()) {
+            Log.i(TAG, "active_native.cfg tidak ditemukan, skip native_mod.");
+            sendHookLog("[Hook] active_native.cfg TIDAK ADA, skip mod!");
             return;
         }
-        File active = new File(ACTIVE_SCRIPT_PATH);
-        if (!active.exists()) {
-            File fallback = new File(FALLBACK_SCRIPT_PATH);
-            if (!fallback.exists()) {
-                Log.i(TAG, "active_loader.js tidak ditemukan, skip gadget.");
-                sendHookLog("[Hook] active_loader.js TIDAK ADA, skip gadget!");
-                return;
-            }
-        }
         try {
-            sendHookLog("[Hook] Memuat libloader_rt.so...");
-            System.loadLibrary("loader_rt");
+            sendHookLog("[Hook] Memuat libnative_mod.so (Kitty+A64Hook)...");
+            System.loadLibrary("native_mod");
             loaded = true;
-            Log.i(TAG, "loader_rt berhasil dimuat.");
-            sendHookLog("[Hook] libloader_rt.so BERHASIL dimuat!");
+            Log.i(TAG, "native_mod berhasil dimuat.");
+            sendHookLog("[Hook] libnative_mod.so BERHASIL dimuat!");
         } catch (Throwable t) {
-            Log.e(TAG, "Gagal memuat loader_rt: " + t.getMessage());
+            Log.e(TAG, "Gagal memuat native_mod: " + t.getMessage());
             sendHookLog("[Hook ERR] " + t.getClass().getSimpleName() + ": " + t.getMessage());
         }
     }
