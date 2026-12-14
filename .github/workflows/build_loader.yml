@@ -22,20 +22,17 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: Download Frida Gadget (ARM64)
+      - name: Download Frida Gadget (ARM64 + ARMv7)
         run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          curl -L "https://github.com/frida/frida/releases/download/16.7.19/frida-gadget-16.7.19-android-arm64.so.xz" -o gadget.so.xz
-          unxz -f gadget.so.xz
-          mv gadget.so app/src/main/jniLibs/arm64-v8a/libloader_rt.so
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
+          curl -fL "https://github.com/frida/frida/releases/download/16.7.19/frida-gadget-16.7.19-android-arm64.so.xz" -o gadget64.so.xz
+          unxz -f gadget64.so.xz
+          mv gadget64.so app/src/main/jniLibs/arm64-v8a/libloader_rt.so
+          curl -fL "https://github.com/frida/frida/releases/download/16.7.19/frida-gadget-16.7.19-android-arm.so.xz" -o gadget32.so.xz
+          unxz -f gadget32.so.xz
+          mv gadget32.so app/src/main/jniLibs/armeabi-v7a/libloader_rt.so
           printf '{\n  "interaction": {\n    "type": "script",\n    "path": "/data/user/0/top.niunaijun.blackbox/files/active_loader.js",\n    "on_change": "reload"\n  }\n}\n' > app/src/main/jniLibs/arm64-v8a/libloader_rt.config.so
-
-      - name: Download microG APKs (GmsCore, GsfProxy, FakeStore)
-        run: |
-          mkdir -p app/src/main/assets/microg
-          curl -fL "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" -o app/src/main/assets/microg/GmsCore.apk
-          curl -fL "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" -o app/src/main/assets/microg/FakeStore.apk
-          curl -fL "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" -o app/src/main/assets/microg/GsfProxy.apk
+          cp app/src/main/jniLibs/arm64-v8a/libloader_rt.config.so app/src/main/jniLibs/armeabi-v7a/libloader_rt.config.so
 
       - name: Grant gradlew execute permission
         run: chmod +x ./gradlew
@@ -47,4 +44,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BlackBox-Frida-Loader-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/*universal*.apk
