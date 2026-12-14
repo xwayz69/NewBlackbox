@@ -108,10 +108,6 @@ class App : Application() {
                     }
                 }
 
-                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-                    syncActivityOrientation(activity)
-                }
-
                 override fun onActivityResumed(activity: Activity) {
                     syncActivityOrientation(activity)
                     val pkg = targetPackage
