@@ -57,6 +57,7 @@ public class NonRootOverlayService extends Service {
     private WindowManager wm;
     private EspCanvasView espView;
     private View menuRoot;
+    private ImGuiOverlayView imGuiView;
     private WindowManager.LayoutParams menuParams;
     private LinearLayout jsMenuContainer;
     private Button scriptPickBtn;
@@ -69,6 +70,21 @@ public class NonRootOverlayService extends Service {
     private final List<File> scriptFiles = new ArrayList<>();
     private int scriptIndex = 0;
     private String currentScriptPath = "";
+    private volatile boolean bridgeConnected = false;
+    private boolean espOn = true;
+    private boolean snaplinesOn = true;
+    private boolean skeletonOn = true;
+    private final Runnable debouncedSaveRunnable = new Runnable() {
+        @Override public void run() {
+            saveJsConfigToFile();
+            if ("NONE".equals(FridaLoaderHook.getTargetPackage())) {
+                FridaLoaderHook.clearTargetPackage();
+            }
+            if (FridaLoaderHook.prepareActiveScript(currentScriptPath)) {
+                appendLog("[ImGui] active_loader.js updated");
+            }
+        }
+    };
 
     private ServerSocket bridgeServer;
     private volatile boolean running = true;
@@ -341,7 +357,56 @@ public class NonRootOverlayService extends Service {
         panel.addView(catalogBtn, catLp);
 
         wrapper.addView(pillBtn, new LinearLayout.LayoutParams(-2, -2));
-        wrapper.addView(panel, new LinearLayout.LayoutParams(dp(284), -2));
+        if (ImGuiOverlayView.isNativeReady()) {
+            imGuiView = new ImGuiOverlayView(this);
+            imGuiView.setVisibility(View.GONE);
+            imGuiView.setEventListener(new ImGuiOverlayView.EventListener() {
+                @Override public void onToggle(String id, boolean value) {
+                    if ("__esp_enabled".equals(id)) {
+                        espOn = value;
+                        if (espView != null) espView.setEspEnabled(value);
+                    } else if ("__esp_snaplines".equals(id)) {
+                        snaplinesOn = value;
+                        if (espView != null) espView.setSnaplinesEnabled(value);
+                    } else if ("__esp_skeleton".equals(id)) {
+                        skeletonOn = value;
+                        if (espView != null) espView.setSkeletonEnabled(value);
+                    } else {
+                        jsConfigMap.put(id, value ? "true" : "false");
+                        mainHandler.removeCallbacks(debouncedSaveRunnable);
+                        mainHandler.postDelayed(debouncedSaveRunnable, 300L);
+                    }
+                }
+
+                @Override public void onSlider(String id, float value) {
+                    boolean isFrac = id.contains("FOV") || id.contains("SMOOTH") || value <= 1.0f;
+                    boolean isDist = !isFrac && id.contains("DISTANCE");
+                    String formatted = isFrac
+                            ? String.format(Locale.US, "%.2f", value)
+                            : (isDist ? String.valueOf(Math.round(value)) : String.format(Locale.US, "%.1f", value));
+                    jsConfigMap.put(id, formatted);
+                    if ("AIM_FOV".equals(id) && espView != null) {
+                        espView.setFovRadius(value);
+                    }
+                    mainHandler.removeCallbacks(debouncedSaveRunnable);
+                    mainHandler.postDelayed(debouncedSaveRunnable, 450L);
+                }
+
+                @Override public void onAction(String action) {
+                    if ("close".equals(action)) {
+                        imGuiView.setVisibility(View.GONE);
+                    } else if ("catalog".equals(action)) {
+                        Intent i = new Intent(NonRootOverlayService.this, FridaCatalogActivity.class);
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(i);
+                        imGuiView.setVisibility(View.GONE);
+                    }
+                }
+            });
+            wrapper.addView(imGuiView, new LinearLayout.LayoutParams(dp(310), dp(410)));
+        } else {
+            wrapper.addView(panel, new LinearLayout.LayoutParams(dp(284), -2));
+        }
         root.addView(wrapper);
         menuRoot = root;
 
@@ -372,7 +437,8 @@ public class NonRootOverlayService extends Service {
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (!moved) {
-                            panel.setVisibility(panel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                            View target = (imGuiView != null) ? imGuiView : panel;
+                            target.setVisibility(target.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
                         }
                         return true;
                 }
@@ -392,13 +458,21 @@ public class NonRootOverlayService extends Service {
             if (list != null) {
                 Arrays.sort(list);
                 for (File f : list) {
-                    if (f.isFile() && f.getName().endsWith(".js")
-                            && !"active_loader.js".equals(f.getName())
-                            && seen.add(f.getName())) {
+                    String name = f.getName();
+                    if (f.isFile() && (name.endsWith(".js") || name.endsWith(".json"))
+                            && !"active_loader.js".equals(name)
+                            && !"active_native.json".equals(name)
+                            && !"catalog.json".equals(name)
+                            && seen.add(name)) {
                         scriptFiles.add(f);
                     }
                 }
             }
+        }
+        File activeNative = new File(FridaLoaderHook.ACTIVE_NATIVE_JSON);
+        if (activeNative.exists()) {
+            selectScript(activeNative);
+            return;
         }
         if (!scriptFiles.isEmpty()) {
             if (scriptIndex >= scriptFiles.size()) scriptIndex = 0;
@@ -449,12 +523,36 @@ public class NonRootOverlayService extends Service {
     private void loadJsConfigMenu() {
         jsConfigMap.clear();
         String content = readFileText(currentScriptPath);
-        Matcher blockM = Pattern.compile("const\\s+CONFIG\\s*=\\s*\\{([\\s\\S]*?)\\};").matcher(content);
-        if (blockM.find()) {
-            String block = blockM.group(1);
-            Matcher itemM = Pattern.compile("([A-Z0-9_]+)\\s*:\\s*(true|false|[0-9]+(?:\\.[0-9]+)?)").matcher(block);
-            while (itemM.find()) {
-                jsConfigMap.put(itemM.group(1), itemM.group(2));
+        if (currentScriptPath.endsWith(".json")) {
+            try {
+                org.json.JSONObject root = new org.json.JSONObject(content);
+                org.json.JSONArray arr = root.optJSONArray("patches");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject o = arr.getJSONObject(i);
+                        String id = o.optString("id", "p" + i);
+                        String type = o.optString("type", "patch");
+                        if ("hook_ret_int".equals(type) || "hook_ret_float".equals(type)) {
+                            if (o.has("slider") && o.optBoolean("slider", false)) {
+                                jsConfigMap.put(id, String.valueOf(o.optDouble("value", 1.0)));
+                            } else {
+                                jsConfigMap.put(id, o.optBoolean("enabled", false) ? "true" : "false");
+                            }
+                        } else {
+                            jsConfigMap.put(id, o.optBoolean("enabled", false) ? "true" : "false");
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        } else {
+            Matcher blockM = Pattern.compile("const\\s+CONFIG\\s*=\\s*\\{([\\s\\S]*?)\\};").matcher(content);
+            if (blockM.find()) {
+                String block = blockM.group(1);
+                Matcher itemM = Pattern.compile("([A-Z0-9_]+)\\s*:\\s*(true|false|[0-9]+(?:\\.[0-9]+)?)").matcher(block);
+                while (itemM.find()) {
+                    jsConfigMap.put(itemM.group(1), itemM.group(2));
+                }
             }
         }
 
@@ -537,8 +635,40 @@ public class NonRootOverlayService extends Service {
                         jsMenuContainer.addView(sb, slp);
                     }
                 }
+                syncImGuiMenuData();
             }
         });
+    }
+
+    private void syncImGuiMenuData() {
+        if (imGuiView == null) return;
+        StringBuilder sb = new StringBuilder();
+        sb.append("__esp_enabled\tESP WorldToScreen\ttoggle\t").append(espOn ? "1" : "0").append("\n");
+        sb.append("__esp_snaplines\tESP Snaplines\ttoggle\t").append(snaplinesOn ? "1" : "0").append("\n");
+        sb.append("__esp_skeleton\tESP Skeleton\ttoggle\t").append(skeletonOn ? "1" : "0").append("\n");
+        for (Map.Entry<String, String> entry : jsConfigMap.entrySet()) {
+            String key = entry.getKey();
+            String val = entry.getValue();
+            if ("true".equals(val) || "false".equals(val)) {
+                sb.append(key).append("\t").append(key).append("\ttoggle\t")
+                        .append("true".equals(val) ? "1" : "0").append("\n");
+            } else {
+                double parsed = 1.0;
+                try { parsed = Double.parseDouble(val); } catch (Exception ignored) {}
+                boolean isFrac = key.contains("FOV") || key.contains("SMOOTH") || parsed <= 1.0;
+                boolean isDist = !isFrac && key.contains("DISTANCE");
+                double minVal = isFrac ? 0.05 : (isDist ? 20.0 : 0.5);
+                double stepVal = isFrac ? 0.01 : (isDist ? 10.0 : 0.5);
+                double maxVal = isFrac ? 1.0 : (isDist ? 500.0 : 50.0);
+                sb.append(key).append("\t").append(key).append("\tslider\t")
+                        .append(val).append("\t").append(minVal).append("\t")
+                        .append(maxVal).append("\t").append(stepVal).append("\n");
+            }
+        }
+        String status = bridgeConnected
+                ? "Bridge: Terhubung (" + jsConfigMap.size() + " fitur)"
+                : "Bridge: Menunggu script JS (" + jsConfigMap.size() + " fitur)";
+        imGuiView.updateMenuData(status, bridgeConnected, sb.toString());
     }
 
     private void saveJsConfigToFile() {
@@ -546,11 +676,34 @@ public class NonRootOverlayService extends Service {
         try {
             String content = readFileText(currentScriptPath);
             if (content.isEmpty()) return;
-            for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
-                content = content.replaceAll(
-                        "(" + Pattern.quote(e.getKey()) + "\\s*:\\s*)(true|false|[0-9]+(?:\\.[0-9]+)?)",
-                        "$1" + e.getValue()
-                );
+            if (currentScriptPath.endsWith(".json")) {
+                org.json.JSONObject root = new org.json.JSONObject(content);
+                org.json.JSONArray arr = root.optJSONArray("patches");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject o = arr.getJSONObject(i);
+                        String id = o.optString("id", "p" + i);
+                        String val = jsConfigMap.get(id);
+                        if (val == null) continue;
+                        if ("true".equals(val) || "false".equals(val)) {
+                            o.put("enabled", "true".equals(val));
+                        } else {
+                            try {
+                                o.put("value", Double.parseDouble(val));
+                                o.put("enabled", true);
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }
+                content = root.toString(2);
+                FridaLoaderHook.writeNativeCfgFromJson(content);
+            } else {
+                for (Map.Entry<String, String> e : jsConfigMap.entrySet()) {
+                    content = content.replaceAll(
+                            "(" + Pattern.quote(e.getKey()) + "\\s*:\\s*)(true|false|[0-9]+(?:\\.[0-9]+)?)",
+                            "$1" + e.getValue()
+                    );
+                }
             }
             FileOutputStream fos = new FileOutputStream(currentScriptPath, false);
             fos.write(content.getBytes(StandardCharsets.UTF_8));
@@ -636,6 +789,10 @@ public class NonRootOverlayService extends Service {
                 return;
             }
             if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:")) {
+                bridgeConnected = true;
+                mainHandler.post(new Runnable() {
+                    @Override public void run() { syncImGuiMenuData(); }
+                });
                 appendLog("[Bridge] Script JS terhubung!");
                 String line = reqLine;
                 do {
@@ -659,6 +816,7 @@ public class NonRootOverlayService extends Service {
     public void onDestroy() {
         running = false;
         try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
+        try { if (imGuiView != null) imGuiView.releaseImGui(); } catch (Exception ignored) {}
         try { if (espView != null) wm.removeView(espView); } catch (Exception ignored) {}
         try { if (menuRoot != null) wm.removeView(menuRoot); } catch (Exception ignored) {}
         super.onDestroy();
