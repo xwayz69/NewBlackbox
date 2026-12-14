@@ -45,6 +45,25 @@ function waitForModule(name, cb) {
     }, 300);
 }
 
+function waitForIl2CppReady(cb) {
+    const timer = setInterval(() => {
+        try {
+            const m = Process.findModuleByName("libil2cpp.so");
+            if (!m) return;
+            const domainGetPtr = Module.findExportByName("libil2cpp.so", "il2cpp_domain_get");
+            if (!domainGetPtr) return;
+            const domainGet = new NativeFunction(domainGetPtr, "pointer", []);
+            const domain = domainGet();
+            if (domain && !domain.isNull()) {
+                clearInterval(timer);
+                setTimeout(() => cb(m.base), 3000);
+            }
+        } catch (e) {
+            // libil2cpp masih inisialisasi, coba lagi
+        }
+    }, 500);
+}
+
 function safeRun(label, fn) {
     try {
         fn();
@@ -90,7 +109,7 @@ function patchRetVoid(addr) {
     }
 }
 
-waitForModule("libil2cpp.so", (base) => {
+waitForIl2CppReady((base) => {
     console.log("[LastIsle] libil2cpp.so base:", base);
 
     // 1. No Recoil
