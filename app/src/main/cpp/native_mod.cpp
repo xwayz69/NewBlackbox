@@ -1012,18 +1012,20 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     auto getMaxHp = (GetInt1Fn)(ffBase + 0x6FF81B8);
     auto getHeadTf = (GetPtr1Fn)(ffBase + 0x7099FBC);
 
-    auto validPtr = [](void* p) -> bool {
+    auto validObj = [](void* p) -> bool {
         uintptr_t v = (uintptr_t)p;
-        return v > 0x10000ULL && v < 0x0000FFFFFFFFFFFFULL;
+        if (v <= 0x10000ULL || v >= 0x0000FFFFFFFFFFFFULL) return false;
+        uintptr_t klass = 0;
+        return SafeRead(v, klass) && klass > 0x10000ULL && klass < 0x0000FFFFFFFFFFFFULL;
     };
 
     void* cam = getMainCam();
-    if (!validPtr(cam)) {
+    if (!validObj(cam)) {
         BridgeSendLine("HUD:FFMax | Lobby...\nFOV:0\nESP:[]");
         return;
     }
     void* match = currentMatchFn();
-    if (!validPtr(match)) {
+    if (!validObj(match)) {
         BridgeSendLine("HUD:FFMax | Lobby...\nFOV:0\nESP:[]");
         return;
     }
@@ -1034,7 +1036,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     void* camTr = getTr(cam);
     Vec3 camPos{0, 0, 0};
     bool hasCamPos = false;
-    if (validPtr(camTr)) {
+    if (validObj(camTr)) {
         getPos(camTr, &camPos);
         hasCamPos = true;
     }
@@ -1043,9 +1045,9 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     SafeRead((uintptr_t)match + 0xD8, localPlayer);
     Vec3 localPos{0, 0, 0};
     bool hasLocalPos = false;
-    if (validPtr(localPlayer)) {
+    if (validObj(localPlayer)) {
         void* lTr = getTr(localPlayer);
-        if (validPtr(lTr)) {
+        if (validObj(lTr)) {
             getPos(lTr, &localPos);
             hasLocalPos = true;
         }
@@ -1054,15 +1056,15 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     std::vector<void*> players;
     auto readPlayerList = [&](uintptr_t listOff) {
         void* listPtr = nullptr;
-        if (!SafeRead((uintptr_t)match + listOff, listPtr) || !validPtr(listPtr)) return;
+        if (!SafeRead((uintptr_t)match + listOff, listPtr) || !validObj(listPtr)) return;
         void* items = nullptr;
         int32_t size = 0;
-        if (!SafeRead((uintptr_t)listPtr + 0x10, items) || !validPtr(items)) return;
+        if (!SafeRead((uintptr_t)listPtr + 0x10, items) || !validObj(items)) return;
         if (!SafeRead((uintptr_t)listPtr + 0x18, size) || size <= 0) return;
         if (size > 64) size = 64;
         for (int32_t i = 0; i < size; ++i) {
             void* obj = nullptr;
-            if (SafeRead((uintptr_t)items + 0x20 + (size_t)i * sizeof(void*), obj) && validPtr(obj)) {
+            if (SafeRead((uintptr_t)items + 0x20 + (size_t)i * sizeof(void*), obj) && validObj(obj)) {
                 players.push_back(obj);
             }
         }
@@ -1075,7 +1077,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             if (isLocalPlayer(p) != 0) {
                 localPlayer = p;
                 void* lTr = getTr(p);
-                if (validPtr(lTr)) {
+                if (validObj(lTr)) {
                     getPos(lTr, &localPos);
                     hasLocalPos = true;
                 }
@@ -1100,6 +1102,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     int enemyCount = 0;
 
     for (void* p : players) {
+        if (!validObj(p)) continue;
         if (isLocalPlayer(p) != 0) continue;
         int hp = getCurHp(p);
         if (hp <= 0) continue;
@@ -1113,7 +1116,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         if (isMate && !showMate) continue;
 
         void* tr = getTr(p);
-        if (!validPtr(tr)) continue;
+        if (!validObj(tr)) continue;
         Vec3 pos{};
         getPos(tr, &pos);
 
@@ -1127,7 +1130,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
 
         Vec3 headWorld{pos.x, pos.y + 1.55f, pos.z};
         void* headTf = getHeadTf(p);
-        if (validPtr(headTf)) {
+        if (validObj(headTf)) {
             getPos(headTf, &headWorld);
         }
 
@@ -1187,7 +1190,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         first = false;
     }
 
-    if (aimOn && hasBestAim && validPtr(localPlayer) && hasCamPos) {
+    if (aimOn && hasBestAim && validObj(localPlayer) && hasCamPos) {
         float dx = bestAimPos.x - camPos.x;
         float dy = bestAimPos.y - camPos.y;
         float dz = bestAimPos.z - camPos.z;
@@ -1197,23 +1200,26 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             Vec3 up{0.0f, 1.0f, 0.0f};
             Quat tq{};
             lookRotation(&fwd, &up, &tq);
-            float* qPtr = (float*)((uintptr_t)localPlayer + 0x1AA4);
-            float qcx = qPtr[0], qcy = qPtr[1], qcz = qPtr[2], qcw = qPtr[3];
-            float dot = qcx * tq.x + qcy * tq.y + qcz * tq.z + qcw * tq.w;
-            float sign = dot < 0.0f ? -1.0f : 1.0f;
-            float sm = g_AimSmooth.load(std::memory_order_relaxed);
-            if (sm < 0.05f) sm = 0.05f;
-            if (sm > 1.0f) sm = 1.0f;
-            float rx = qcx + (tq.x * sign - qcx) * sm;
-            float ry = qcy + (tq.y * sign - qcy) * sm;
-            float rz = qcz + (tq.z * sign - qcz) * sm;
-            float rw = qcw + (tq.w * sign - qcw) * sm;
-            float qLen = sqrtf(rx * rx + ry * ry + rz * rz + rw * rw);
-            if (qLen > 0.0001f) {
-                qPtr[0] = rx / qLen;
-                qPtr[1] = ry / qLen;
-                qPtr[2] = rz / qLen;
-                qPtr[3] = rw / qLen;
+            Quat curQ{};
+            if (SafeRead((uintptr_t)localPlayer + 0x1AA4, curQ)) {
+                float qcx = curQ.x, qcy = curQ.y, qcz = curQ.z, qcw = curQ.w;
+                float dot = qcx * tq.x + qcy * tq.y + qcz * tq.z + qcw * tq.w;
+                float sign = dot < 0.0f ? -1.0f : 1.0f;
+                float sm = g_AimSmooth.load(std::memory_order_relaxed);
+                if (sm < 0.05f) sm = 0.05f;
+                if (sm > 1.0f) sm = 1.0f;
+                float rx = qcx + (tq.x * sign - qcx) * sm;
+                float ry = qcy + (tq.y * sign - qcy) * sm;
+                float rz = qcz + (tq.z * sign - qcz) * sm;
+                float rw = qcw + (tq.w * sign - qcw) * sm;
+                float qLen = sqrtf(rx * rx + ry * ry + rz * rz + rw * rw);
+                if (qLen > 0.0001f) {
+                    float* qPtr = (float*)((uintptr_t)localPlayer + 0x1AA4);
+                    qPtr[0] = rx / qLen;
+                    qPtr[1] = ry / qLen;
+                    qPtr[2] = rz / qLen;
+                    qPtr[3] = rw / qLen;
+                }
             }
         }
     }
@@ -1364,7 +1370,7 @@ void* ModWorkerThread(void*) {
 
         if (hasFfmaxEsp && (g_EspEnabled.load(std::memory_order_relaxed) || g_AimAssistEnabled.load(std::memory_order_relaxed))) {
             FfmaxEspTick(g_Il2CppBase, g_Il2CppHandle);
-            usleep(18000);
+            usleep(33000);
             continue;
         }
 
