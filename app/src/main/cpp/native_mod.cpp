@@ -272,7 +272,7 @@ void ApplyRules(const std::vector<CfgRule>& rules) {
                     g_Hooks[idx].kind = 1;
                     replaceFn = (void*)Table32::ptrs[idx];
                 }
-                if (DobbyHook((void*)target, (dobby_dummy_func_t)replaceFn, (dobby_dummy_func_t*)&g_Hooks[idx].orig) == 0) {
+                if (DobbyHook((void*)target, replaceFn, &g_Hooks[idx].orig) == 0) {
                     g_Hooks[idx].installed = true;
                     LOGI("DobbyHook installed: %s @ 0x%lx", r.id.c_str(), (unsigned long)r.offset);
                 } else {
