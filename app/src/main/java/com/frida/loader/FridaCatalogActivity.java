@@ -3,6 +3,7 @@ package com.frida.loader;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -10,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -177,6 +179,17 @@ public class FridaCatalogActivity extends Activity {
 
         setContentView(outer);
         backupMicroGToSharedAsync();
+        if (!areAllSetupReady()) {
+            showSetupWizard();
+        } else {
+            enterMainCatalog();
+        }
+    }
+
+    private boolean inSetupScreen = false;
+
+    private void enterMainCatalog() {
+        inSetupScreen = false;
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean(KEY_AUTO_REFRESH, true)) {
             loadCatalogAsync();
@@ -188,6 +201,17 @@ public class FridaCatalogActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (inSetupScreen) {
+            showSetupWizard();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (inSetupScreen) {
+            showSetupWizard();
+        }
     }
 
     private void showProgress(final String title, final String desc, final int percent, final String detail) {
@@ -233,6 +257,221 @@ public class FridaCatalogActivity extends Activity {
 
     private boolean hasOverlayPermission() {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
+    }
+
+    private boolean hasNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return true;
+        return checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasStoragePermission() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            return checkSelfPermission("android.permission.WRITE_EXTERNAL_STORAGE") == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private boolean areAllSetupReady() {
+        return hasNotificationPermission()
+                && hasOverlayPermission()
+                && hasStoragePermission()
+                && isPkgInstalledInVm("com.google.android.gms")
+                && isPkgInstalledInVm("com.android.vending");
+    }
+
+    private void showSetupWizard() {
+        inSetupScreen = true;
+        if (fabRefresh != null) fabRefresh.setVisibility(View.GONE);
+        rootContainer.removeAllViews();
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        body.setPadding(dp(20), dp(36), dp(20), dp(24));
+
+        ImageView logo = new ImageView(this);
+        try {
+            logo.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName()));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(76), dp(76));
+        llp.bottomMargin = dp(14);
+        body.addView(logo, llp);
+
+        TextView title = new TextView(this);
+        title.setText("Selamat datang di Frida-Injektor");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(20);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        body.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("Lengkapi semua izin wajib & komponen microG di bawah ini agar deteksi game, overlay, dan mod berjalan lancar tanpa error.");
+        sub.setTextColor(Color.parseColor("#94A3B8"));
+        sub.setTextSize(13);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(dp(8), dp(8), dp(8), dp(20));
+        body.addView(sub);
+
+        final boolean notifOk = hasNotificationPermission();
+        final boolean overlayOk = hasOverlayPermission();
+        final boolean storageOk = hasStoragePermission();
+        final boolean gmsOk = isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending");
+
+        body.addView(setupItemCard(
+                "1. Pemberitahuan (Notifikasi)",
+                "Menampilkan status overlay & progres unduhan.",
+                notifOk,
+                new Runnable() {
+                    @Override public void run() {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 101);
+                        }
+                    }
+                }
+        ), settingsCardLp());
+
+        body.addView(setupItemCard(
+                "2. Izin Overlay (Tampil di Atas App)",
+                "Wajib aktif agar menu ImGui & ESP muncul di dalam game.",
+                overlayOk,
+                new Runnable() {
+                    @Override public void run() {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+        ), settingsCardLp());
+
+        body.addView(setupItemCard(
+                "3. Akses Semua File (Berkas)",
+                "Menyimpan cache microG & script di /Documents/frdjs/ agar tidak download ulang.",
+                storageOk,
+                new Runnable() {
+                    @Override public void run() {
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                        Uri.parse("package:" + getPackageName())));
+                            } catch (Exception ex) {
+                                try {
+                                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                                } catch (Exception ignored) {
+                                }
+                            }
+                        } else if (Build.VERSION.SDK_INT >= 23) {
+                            requestPermissions(new String[] {
+                                    "android.permission.READ_EXTERNAL_STORAGE",
+                                    "android.permission.WRITE_EXTERNAL_STORAGE"
+                            }, 102);
+                        }
+                    }
+                }
+        ), settingsCardLp());
+
+        body.addView(setupItemCard(
+                "4. Google Services (microG)",
+                "Agar game yang membutuhkan Google Play berjalan normal di VM.",
+                gmsOk,
+                new Runnable() {
+                    @Override public void run() {
+                        showProgress("Menyiapkan microG (GMS)", "Memeriksa komponen microG...", -1, "");
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                final boolean ok = ensureMicroGInstalledSync();
+                                hideProgress();
+                                showToast(ok ? "microG aktif di VM!" : "Gagal memasang microG", Toast.LENGTH_LONG);
+                                mainHandler.post(new Runnable() {
+                                    @Override public void run() { showSetupWizard(); }
+                                });
+                            }
+                        }).start();
+                    }
+                }
+        ), settingsCardLp());
+
+        sv.addView(body);
+        rootContainer.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setBackgroundColor(Color.parseColor("#111827"));
+        bottom.setPadding(dp(16), dp(12), dp(16), dp(16));
+
+        final boolean allReady = notifOk && overlayOk && storageOk && gmsOk;
+        Button startBtn = new Button(this);
+        startBtn.setText(allReady ? "Mulailah — Masuk ke Katalog" : "Periksa Lagi (Lengkapi Izin di Atas)");
+        startBtn.setAllCaps(false);
+        startBtn.setTextColor(Color.WHITE);
+        startBtn.setTextSize(14);
+        startBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        startBtn.setBackground(cardBg(Color.parseColor(allReady ? "#0F766E" : "#DC2626"), 0, 24));
+        startBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (areAllSetupReady()) {
+                    enterMainCatalog();
+                } else {
+                    showToast("Aktifkan semua izin & microG yang belum centang hijau dulu!", Toast.LENGTH_LONG);
+                    showSetupWizard();
+                }
+            }
+        });
+        bottom.addView(startBtn, new LinearLayout.LayoutParams(-1, dp(46)));
+        rootContainer.addView(bottom);
+    }
+
+    private LinearLayout setupItemCard(String title, String desc, boolean ok, final Runnable onFix) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(cardBg(Color.parseColor("#161B26"), Color.parseColor(ok ? "#0F766E" : "#7F1D1D"), 14));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView tvT = new TextView(this);
+        tvT.setText(title);
+        tvT.setTextColor(Color.WHITE);
+        tvT.setTextSize(14);
+        tvT.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(tvT);
+
+        TextView tvD = new TextView(this);
+        tvD.setText(desc);
+        tvD.setTextColor(Color.parseColor("#94A3B8"));
+        tvD.setTextSize(11);
+        tvD.setPadding(0, dp(2), 0, 0);
+        col.addView(tvD);
+        card.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView statusBtn = new TextView(this);
+        statusBtn.setText(ok ? "✓" : "Aktifkan");
+        statusBtn.setTextColor(Color.WHITE);
+        statusBtn.setTextSize(ok ? 16 : 12);
+        statusBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        statusBtn.setGravity(Gravity.CENTER);
+        statusBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        statusBtn.setBackground(cardBg(Color.parseColor(ok ? "#16A34A" : "#DC2626"), 0, 18));
+        if (!ok && onFix != null) {
+            card.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { onFix.run(); }
+            });
+            statusBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { onFix.run(); }
+            });
+        }
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+        blp.leftMargin = dp(10);
+        card.addView(statusBtn, blp);
+        return card;
     }
 
     private void ensureOverlayStarted() {
@@ -1079,7 +1318,7 @@ public class FridaCatalogActivity extends Activity {
             closeDrawer();
             return;
         }
-        if (fabRefresh != null && fabRefresh.getVisibility() != View.VISIBLE) {
+        if (!inSetupScreen && fabRefresh != null && fabRefresh.getVisibility() != View.VISIBLE) {
             showCatalog();
             return;
         }
