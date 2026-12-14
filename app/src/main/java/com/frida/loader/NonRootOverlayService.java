@@ -1,5 +1,6 @@
 package com.frida.loader;
 
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -88,6 +89,36 @@ public class NonRootOverlayService extends Service {
 
     private ServerSocket bridgeServer;
     private volatile boolean running = true;
+    private long startTimeMs = 0L;
+    private boolean sawVirtualProcess = false;
+    private final Runnable gameWatchRunnable = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            boolean hasVirtual = false;
+            try {
+                ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                if (am != null) {
+                    List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+                    if (procs != null) {
+                        for (ActivityManager.RunningAppProcessInfo p : procs) {
+                            if (p.processName != null && p.processName.contains(":p")) {
+                                hasVirtual = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (hasVirtual) {
+                sawVirtualProcess = true;
+            } else if (sawVirtualProcess || (System.currentTimeMillis() - startTimeMs > 12000L)) {
+                stopSelf();
+                return;
+            }
+            mainHandler.postDelayed(this, 2000L);
+        }
+    };
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -97,18 +128,22 @@ public class NonRootOverlayService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        startTimeMs = System.currentTimeMillis();
         startForegroundNotification();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         setupEspLayer();
         setupMenuLayer();
         startBridgeServer();
         scanScripts();
+        mainHandler.postDelayed(gameWatchRunnable, 2000L);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        startTimeMs = System.currentTimeMillis();
+        sawVirtualProcess = false;
         scanScripts();
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void startForegroundNotification() {
@@ -815,6 +850,7 @@ public class NonRootOverlayService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        mainHandler.removeCallbacks(gameWatchRunnable);
         try { if (bridgeServer != null) bridgeServer.close(); } catch (Exception ignored) {}
         try { if (imGuiView != null) imGuiView.releaseImGui(); } catch (Exception ignored) {}
         try { if (espView != null) wm.removeView(espView); } catch (Exception ignored) {}
