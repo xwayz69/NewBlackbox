@@ -34,6 +34,80 @@ jobs:
           printf '{\n  "interaction": {\n    "type": "script",\n    "path": "/data/user/0/top.niunaijun.blackbox/files/active_loader.js",\n    "on_change": "reload"\n  }\n}\n' > app/src/main/jniLibs/arm64-v8a/libloader_rt.config.so
           cp app/src/main/jniLibs/arm64-v8a/libloader_rt.config.so app/src/main/jniLibs/armeabi-v7a/libloader_rt.config.so
 
+      - name: Build ImGui Overlay Native Library
+        run: |
+          if [ -f app/src/main/cpp/frida_imgui.cpp ]; then
+            NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | tail -n 1 || true)
+            if [ -z "$NDK_DIR" ]; then
+              $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;29.0.13846066"
+              NDK_DIR="$ANDROID_HOME/ndk/29.0.13846066"
+            fi
+            mkdir -p /tmp/imgui_build/jni
+            git clone --depth 1 https://github.com/ocornut/imgui.git /tmp/imgui_build/jni/imgui
+            cp app/src/main/cpp/frida_imgui.cpp /tmp/imgui_build/jni/frida_imgui.cpp
+            cat << 'EOF' > /tmp/imgui_build/jni/Application.mk
+          APP_ABI := arm64-v8a armeabi-v7a
+          APP_PLATFORM := android-24
+          APP_STL := c++_static
+          EOF
+            cat << 'EOF' > /tmp/imgui_build/jni/Android.mk
+          LOCAL_PATH := $(call my-dir)
+          include $(CLEAR_VARS)
+          LOCAL_MODULE := frida_imgui
+          LOCAL_C_INCLUDES := $(LOCAL_PATH)/imgui $(LOCAL_PATH)/imgui/backends
+          LOCAL_CFLAGS := -DIMGUI_IMPL_OPENGL_ES3
+          LOCAL_CPPFLAGS := -std=c++17 -O2 -fvisibility=hidden -fvisibility-inlines-hidden
+          LOCAL_SRC_FILES := \
+            frida_imgui.cpp \
+            imgui/imgui.cpp \
+            imgui/imgui_draw.cpp \
+            imgui/imgui_tables.cpp \
+            imgui/imgui_widgets.cpp \
+            imgui/backends/imgui_impl_opengl3.cpp
+          LOCAL_LDLIBS := -llog -lGLESv3
+          LOCAL_LDFLAGS += -Wl,--strip-all
+          include $(BUILD_SHARED_LIBRARY)
+          EOF
+            "$NDK_DIR/ndk-build" -C /tmp/imgui_build -j$(nproc)
+            cp /tmp/imgui_build/libs/arm64-v8a/libfrida_imgui.so app/src/main/jniLibs/arm64-v8a/
+            cp /tmp/imgui_build/libs/armeabi-v7a/libfrida_imgui.so app/src/main/jniLibs/armeabi-v7a/
+          fi
+
+      - name: Build KittyMemory + Dobby Native Mod Library
+        run: |
+          if [ -f app/src/main/cpp/native_mod.cpp ]; then
+            NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | tail -n 1 || true)
+            if [ -z "$NDK_DIR" ]; then
+              $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;29.0.13846066"
+              NDK_DIR="$ANDROID_HOME/ndk/29.0.13846066"
+            fi
+            CMAKE_BIN=$(ls "$ANDROID_HOME"/cmake/*/bin/cmake 2>/dev/null | tail -n 1 || which cmake)
+            mkdir -p /tmp/native_mod_build
+            git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/native_mod_build/Dobby
+            cp app/src/main/cpp/native_mod.cpp /tmp/native_mod_build/native_mod.cpp
+            cat << 'EOF' > /tmp/native_mod_build/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.18)
+          project(native_mod LANGUAGES C CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(DOBBY_GENERATE_SHARED OFF CACHE BOOL "" FORCE)
+          set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+          set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
+          add_subdirectory(Dobby)
+          add_library(native_mod SHARED native_mod.cpp)
+          target_include_directories(native_mod PRIVATE Dobby/include)
+          target_link_libraries(native_mod dobby log)
+          EOF
+            for ABI in arm64-v8a armeabi-v7a; do
+              "$CMAKE_BIN" -S /tmp/native_mod_build -B "/tmp/native_mod_build/out_$ABI" \
+                -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
+                -DANDROID_ABI="$ABI" \
+                -DANDROID_PLATFORM=android-24 \
+                -DCMAKE_BUILD_TYPE=Release
+              "$CMAKE_BIN" --build "/tmp/native_mod_build/out_$ABI" --target native_mod -j$(nproc)
+              cp "/tmp/native_mod_build/out_$ABI/libnative_mod.so" "app/src/main/jniLibs/$ABI/"
+            done
+          fi
+
       - name: Grant gradlew execute permission
         run: chmod +x ./gradlew
 
