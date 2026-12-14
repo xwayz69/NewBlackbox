@@ -39,6 +39,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.entity.pm.InstallResult;
 
 public class FridaCatalogActivity extends Activity {
 
@@ -387,10 +388,12 @@ public class FridaCatalogActivity extends Activity {
                     downloaded ? Color.parseColor("#6EE7B7") : Color.parseColor("#FCA5A5"));
             row.addView(b1);
 
-            boolean installed = !e.pkg.isEmpty() && isPkgInstalledInVm(e.pkg);
-            TextView b2 = badge(installed ? "Siap di VM" : "Belum di-Add",
-                    installed ? Color.parseColor("#1E3A8A") : Color.parseColor("#1E293B"),
-                    installed ? Color.parseColor("#93C5FD") : Color.parseColor("#CBD5E1"));
+            boolean inVm = !e.pkg.isEmpty() && isPkgInstalledInVm(e.pkg);
+            boolean onHost = !e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg);
+            String vmTxt = inVm ? "Siap di VM" : (onHost ? "Terdeteksi di HP" : "Belum di HP");
+            int vmBg = inVm ? Color.parseColor("#1E3A8A") : (onHost ? Color.parseColor("#134E4A") : Color.parseColor("#1E293B"));
+            int vmFg = inVm ? Color.parseColor("#93C5FD") : (onHost ? Color.parseColor("#5EEAD4") : Color.parseColor("#94A3B8"));
+            TextView b2 = badge(vmTxt, vmBg, vmFg);
             LinearLayout.LayoutParams b2lp = new LinearLayout.LayoutParams(-2, -2);
             b2lp.leftMargin = dp(8);
             row.addView(b2, b2lp);
@@ -412,6 +415,60 @@ public class FridaCatalogActivity extends Activity {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private boolean isPkgInstalledOnHost(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private void ensureInstalledAndLaunch(final String pkg, final Button btn, final String originalText) {
+        if (pkg == null || pkg.isEmpty()) {
+            Toast.makeText(this, "Package game tidak ditemukan di script", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (isPkgInstalledInVm(pkg)) {
+            BlackBoxCore.get().launchApk(pkg, 0);
+            return;
+        }
+        if (!isPkgInstalledOnHost(pkg)) {
+            Toast.makeText(this, "Game " + pkg + " belum terpasang di HP kamu", Toast.LENGTH_LONG).show();
+            return;
+        }
+        btn.setEnabled(false);
+        btn.setText("Menyiapkan VM (otomatis)...");
+        Toast.makeText(this, "Menginstall " + pkg + " ke VM otomatis...", Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                InstallResult res = null;
+                String err = null;
+                try {
+                    res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
+                } catch (Throwable t) {
+                    err = t.getMessage();
+                }
+                final InstallResult finalRes = res;
+                final String finalErr = err;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        btn.setEnabled(true);
+                        btn.setText(originalText);
+                        if (finalRes != null && finalRes.success) {
+                            BlackBoxCore.get().launchApk(pkg, 0);
+                        } else {
+                            String msg = finalErr != null ? finalErr : (finalRes != null ? finalRes.msg : "Unknown error");
+                            Toast.makeText(FridaCatalogActivity.this, "Gagal auto-install VM: " + msg, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }).start();
     }
 
     private void downloadMod(final ScriptEntry e, final Runnable onDone) {
@@ -592,8 +649,9 @@ public class FridaCatalogActivity extends Activity {
         bottom.setBackgroundColor(Color.parseColor("#111827"));
         bottom.setPadding(dp(14), dp(10), dp(14), dp(14));
 
-        Button modBtn = new Button(this);
-        modBtn.setText(isDownloaded ? "Dengan Mod (Frida)" : "Unduh & Jalankan dengan Mod");
+        final Button modBtn = new Button(this);
+        final String modBtnText = isDownloaded ? "Dengan Mod (Frida)" : "Unduh & Jalankan dengan Mod";
+        modBtn.setText(modBtnText);
         modBtn.setTextColor(Color.WHITE);
         modBtn.setTextSize(14);
         modBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -614,18 +672,14 @@ public class FridaCatalogActivity extends Activity {
                     Toast.makeText(FridaCatalogActivity.this, "Gagal menyiapkan script", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (e.pkg.isEmpty() || !isPkgInstalledInVm(e.pkg)) {
-                    Toast.makeText(FridaCatalogActivity.this, "Script siap! Silakan buka game dari beranda BlackBox.", Toast.LENGTH_LONG).show();
-                    finish();
-                    return;
-                }
-                BlackBoxCore.get().launchApk(e.pkg, 0);
+                ensureInstalledAndLaunch(e.pkg, modBtn, modBtnText);
             }
         });
         bottom.addView(modBtn, mlp);
 
-        Button stdBtn = new Button(this);
-        stdBtn.setText("Standar (Tanpa Mod)");
+        final Button stdBtn = new Button(this);
+        final String stdBtnText = "Standar (Tanpa Mod)";
+        stdBtn.setText(stdBtnText);
         stdBtn.setTextColor(Color.parseColor("#60A5FA"));
         stdBtn.setTextSize(14);
         stdBtn.setBackground(cardBg(Color.parseColor("#0B1120"), Color.parseColor("#1D4ED8"), 12));
@@ -633,12 +687,7 @@ public class FridaCatalogActivity extends Activity {
         stdBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 FridaLoaderHook.setTargetPackage("NONE");
-                if (e.pkg.isEmpty() || !isPkgInstalledInVm(e.pkg)) {
-                    Toast.makeText(FridaCatalogActivity.this, "Mode Standar aktif! Buka game dari beranda BlackBox.", Toast.LENGTH_LONG).show();
-                    finish();
-                    return;
-                }
-                BlackBoxCore.get().launchApk(e.pkg, 0);
+                ensureInstalledAndLaunch(e.pkg, stdBtn, stdBtnText);
             }
         });
         bottom.addView(stdBtn, slp);
