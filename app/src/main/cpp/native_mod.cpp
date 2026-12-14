@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -293,6 +294,210 @@ void ApplyRules(const std::vector<CfgRule>& rules) {
     }
 }
 
+// --- Native ESP Engine (Last Island of Survival) ---
+struct Vec3 { float x, y, z; };
+
+std::atomic<bool> g_EspEnabled{false};
+std::atomic<float> g_FovRadius{0.0f};
+int g_BridgeSock = -1;
+
+void EnsureBridgeConnected() {
+    if (g_BridgeSock >= 0) return;
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) return;
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(BRIDGE_PORT);
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
+        g_BridgeSock = sock;
+        const char* hello = "LOG:[NativeMod] ESP + Kitty + A64Hook aktif!\n";
+        send(g_BridgeSock, hello, strlen(hello), MSG_NOSIGNAL);
+    } else {
+        close(sock);
+    }
+}
+
+void BridgeSendLine(const std::string& line) {
+    EnsureBridgeConnected();
+    if (g_BridgeSock < 0) return;
+    std::string out = line + "\n";
+    ssize_t n = send(g_BridgeSock, out.c_str(), out.size(), MSG_NOSIGNAL);
+    if (n <= 0) {
+        close(g_BridgeSock);
+        g_BridgeSock = -1;
+    }
+}
+
+void* FindCSharpSystemType(void* il2cppHandle, const char* className) {
+    typedef void* (*DomainGetFn)();
+    typedef void* (*ThreadAttachFn)(void*);
+    typedef void** (*DomainGetAsmsFn)(void*, size_t*);
+    typedef void* (*AsmGetImgFn)(void*);
+    typedef const char* (*ImgGetNameFn)(void*);
+    typedef void* (*ClassFromNameFn)(void*, const char*, const char*);
+    typedef void* (*ClassGetTypeFn)(void*);
+    typedef void* (*TypeGetObjFn)(void*);
+
+    static bool attached = false;
+    static void* csharpImg = nullptr;
+    auto domainGet = (DomainGetFn)dlsym(il2cppHandle, "il2cpp_domain_get");
+    auto threadAttach = (ThreadAttachFn)dlsym(il2cppHandle, "il2cpp_thread_attach");
+    auto domainAsms = (DomainGetAsmsFn)dlsym(il2cppHandle, "il2cpp_domain_get_assemblies");
+    auto asmImg = (AsmGetImgFn)dlsym(il2cppHandle, "il2cpp_assembly_get_image");
+    auto imgName = (ImgGetNameFn)dlsym(il2cppHandle, "il2cpp_image_get_name");
+    auto classFromName = (ClassFromNameFn)dlsym(il2cppHandle, "il2cpp_class_from_name");
+    auto classGetType = (ClassGetTypeFn)dlsym(il2cppHandle, "il2cpp_class_get_type");
+    auto typeGetObj = (TypeGetObjFn)dlsym(il2cppHandle, "il2cpp_type_get_object");
+    if (!domainGet || !threadAttach || !domainAsms || !asmImg || !imgName || !classFromName || !classGetType || !typeGetObj) {
+        return nullptr;
+    }
+    void* dom = domainGet();
+    if (!dom) return nullptr;
+    if (!attached) {
+        threadAttach(dom);
+        attached = true;
+    }
+    if (!csharpImg) {
+        size_t cnt = 0;
+        void** asms = domainAsms(dom, &cnt);
+        for (size_t i = 0; i < cnt; ++i) {
+            void* img = asmImg(asms[i]);
+            const char* nm = img ? imgName(img) : nullptr;
+            if (nm && strstr(nm, "Assembly-CSharp.dll")) {
+                csharpImg = img;
+                break;
+            }
+        }
+    }
+    if (!csharpImg) return nullptr;
+    void* klass = classFromName(csharpImg, "", className);
+    if (!klass) return nullptr;
+    void* type = classGetType(klass);
+    if (!type) return nullptr;
+    return typeGetObj(type);
+}
+
+void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
+    static void* typePlayer = nullptr;
+    static void* typeMonster = nullptr;
+    static void* typeCollect = nullptr;
+    static int tickCount = 0;
+    if (!typePlayer) typePlayer = FindCSharpSystemType(il2cppHandle, "ClientPlayerCtrl");
+    if (!typeMonster) typeMonster = FindCSharpSystemType(il2cppHandle, "Monster");
+    if (!typeCollect) typeCollect = FindCSharpSystemType(il2cppHandle, "CollectObject");
+
+    typedef void* (*GetMainCamFn)();
+    typedef void (*W2SFn)(void*, const Vec3*, int, Vec3*);
+    typedef int (*GetIntCamFn)(void*);
+    typedef void* (*GetTrFn)(void*);
+    typedef void (*GetPosFn)(void*, Vec3*);
+    typedef void* (*FindObjsFn)(void*);
+    typedef int (*IsFn)(void*);
+
+    auto getMainCam = (GetMainCamFn)(base + 0x3CC8B64);
+    auto w2s = (W2SFn)(base + 0x3CC7FF0);
+    auto getCamW = (GetIntCamFn)(base + 0x3CC74EC);
+    auto getCamH = (GetIntCamFn)(base + 0x3CC7528);
+    auto getTr = (GetTrFn)(base + 0x3D140A4);
+    auto getPos = (GetPosFn)(base + 0x3D23AD8);
+    auto findObjs = (FindObjsFn)(base + 0x3D1CD3C);
+    auto isLocalPlayer = (IsFn)(base + 0x334048C);
+    auto playerIsAlive = (IsFn)(base + 0x2CD1844);
+    auto monsterIsAlive = (IsFn)(base + 0x296A5D8);
+    auto collectIsAlive = (IsFn)(base + 0x2940760);
+
+    void* cam = getMainCam();
+    if (!cam) return;
+    int cw = getCamW(cam);
+    int ch = getCamH(cam);
+    if (cw <= 0 || ch <= 0) return;
+
+    void* camTr = getTr(cam);
+    Vec3 camPos{0, 0, 0};
+    if (camTr) getPos(camTr, &camPos);
+
+    std::string json = "[";
+    int pCount = 0, mCount = 0;
+    bool first = true;
+
+    auto appendBox = [&](const Vec3& pos, float heightWorld, const char* label, const char* color) {
+        Vec3 spFoot{}, spHead{};
+        Vec3 headPos{pos.x, pos.y + heightWorld, pos.z};
+        w2s(cam, &pos, 2, &spFoot);
+        w2s(cam, &headPos, 2, &spHead);
+        if (spFoot.z <= 0.1f || spHead.z <= 0.1f) return;
+
+        float nx = spFoot.x / (float)cw;
+        float nyFoot = 1.0f - (spFoot.y / (float)ch);
+        float nyHead = 1.0f - (spHead.y / (float)ch);
+        float nh = fabsf(nyFoot - nyHead);
+        if (nh < 0.015f) nh = 0.015f;
+        float nw = nh * 0.55f;
+        float nyCenter = (nyHead + nyFoot) * 0.5f;
+
+        float dx = pos.x - camPos.x;
+        float dy = pos.y - camPos.y;
+        float dz = pos.z - camPos.z;
+        int dist = (int)sqrtf(dx*dx + dy*dy + dz*dz);
+        if (dist > 350) return;
+
+        char item[256];
+        snprintf(item, sizeof(item),
+                 "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"label\":\"%s [%dm]\",\"color\":\"%s\"}",
+                 first ? "" : ",", nx, nyCenter, nw, nh, label, dist, color);
+        json += item;
+        first = false;
+    };
+
+    if (typePlayer) {
+        void* arr = findObjs(typePlayer);
+        if (arr) {
+            uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
+            if (len > 64) len = 64;
+            for (uint32_t i = 0; i < len; ++i) {
+                void* p = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
+                if (!p || isLocalPlayer(p) || !playerIsAlive(p)) continue;
+                void* tr = getTr(p);
+                if (!tr) continue;
+                Vec3 pos{};
+                getPos(tr, &pos);
+                appendBox(pos, 1.75f, "Player", "#EF4444");
+                pCount++;
+            }
+        }
+    }
+
+    if (typeMonster && (tickCount % 2 == 0)) {
+        void* arr = findObjs(typeMonster);
+        if (arr) {
+            uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
+            if (len > 48) len = 48;
+            for (uint32_t i = 0; i < len; ++i) {
+                void* m = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
+                if (!m || !monsterIsAlive(m)) continue;
+                void* tr = getTr(m);
+                if (!tr) continue;
+                Vec3 pos{};
+                getPos(tr, &pos);
+                appendBox(pos, 1.7f, "Monster", "#F59E0B");
+                mCount++;
+            }
+        }
+    }
+
+    json += "]";
+    char fovBuf[64];
+    snprintf(fovBuf, sizeof(fovBuf), "FOV:%.3f", g_FovRadius.load());
+    BridgeSendLine(fovBuf);
+
+    char hudBuf[96];
+    snprintf(hudBuf, sizeof(hudBuf), "HUD:Kitty+A64 | Players: %d | Monsters: %d", pCount, mCount);
+    BridgeSendLine(hudBuf);
+    BridgeSendLine("ESP:" + json);
+    tickCount++;
+}
+
 void* ModWorkerThread(void*) {
     std::vector<CfgRule> rules = ReadConfigFile();
     std::string waitLib = rules.empty() ? "libil2cpp.so" : rules[0].lib;
@@ -303,7 +508,11 @@ void* ModWorkerThread(void*) {
     }
     sleep(2);
 
-    SendBridgeLog("[NativeMod] KittyMemory + Dobby aktif!");
+    SendBridgeLog("[NativeMod] KittyMemory + A64Hook aktif!");
+    void* il2cppHandle = dlopen("libil2cpp.so", RTLD_NOLOAD);
+    uintptr_t il2cppBase = FindLibraryBase("libil2cpp.so");
+    bool hasLastIsleEsp = false;
+
     time_t lastMtime = 0;
     while (true) {
         struct stat st{};
@@ -312,9 +521,27 @@ void* ModWorkerThread(void*) {
                 lastMtime = st.st_mtime;
                 rules = ReadConfigFile();
                 ApplyRules(rules);
+                bool espFlag = false;
+                float fovVal = 0.0f;
+                hasLastIsleEsp = false;
+                for (const auto& r : rules) {
+                    if (r.type == "esp_lastisle") {
+                        hasLastIsleEsp = true;
+                        espFlag = r.enabled;
+                    } else if (r.type == "esp_fov") {
+                        fovVal = r.enabled ? (float)r.value : 0.0f;
+                    }
+                }
+                g_EspEnabled.store(espFlag);
+                g_FovRadius.store(fovVal);
             }
         }
-        usleep(400000);
+        if (hasLastIsleEsp && g_EspEnabled.load() && il2cppHandle && il2cppBase) {
+            LastIsleEspTick(il2cppBase, il2cppHandle);
+            usleep(80000);
+        } else {
+            usleep(350000);
+        }
     }
     return nullptr;
 }
