@@ -14,6 +14,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -50,6 +51,12 @@ public class FridaCatalogActivity extends Activity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<ScriptEntry> catalogEntries = new ArrayList<>();
     private LinearLayout rootContainer;
+    private TextView toastBanner;
+    private final Runnable hideToastRunnable = new Runnable() {
+        @Override public void run() {
+            if (toastBanner != null) toastBanner.setVisibility(View.GONE);
+        }
+    };
     private String statusBanner = "Memuat katalog online...";
 
     private static class ScriptEntry {
@@ -65,18 +72,47 @@ public class FridaCatalogActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        FrameLayout outer = new FrameLayout(this);
         rootContainer = new LinearLayout(this);
         rootContainer.setOrientation(LinearLayout.VERTICAL);
         rootContainer.setBackgroundColor(Color.parseColor("#0B1120"));
-        setContentView(rootContainer);
-        ensureOverlayStarted();
+        outer.addView(rootContainer, new FrameLayout.LayoutParams(-1, -1));
+
+        toastBanner = new TextView(this);
+        toastBanner.setTextColor(Color.parseColor("#F8FAFC"));
+        toastBanner.setTextSize(13);
+        toastBanner.setTypeface(Typeface.DEFAULT_BOLD);
+        toastBanner.setPadding(dp(16), dp(10), dp(16), dp(10));
+        toastBanner.setBackground(cardBg(Color.parseColor("#0F172A"), Color.parseColor("#38BDF8"), 20));
+        toastBanner.setVisibility(View.GONE);
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        tlp.bottomMargin = dp(24);
+        tlp.leftMargin = dp(16);
+        tlp.rightMargin = dp(16);
+        outer.addView(toastBanner, tlp);
+
+        setContentView(outer);
         loadCatalogAsync();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        ensureOverlayStarted();
+    }
+
+    private void showToast(final String msg, final int duration) {
+        if (msg == null) return;
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                if (toastBanner != null) {
+                    mainHandler.removeCallbacks(hideToastRunnable);
+                    toastBanner.setText(msg);
+                    toastBanner.setVisibility(View.VISIBLE);
+                    long delay = (duration == Toast.LENGTH_LONG) ? 3800L : 2200L;
+                    mainHandler.postDelayed(hideToastRunnable, delay);
+                }
+            }
+        });
     }
 
     private boolean hasOverlayPermission() {
@@ -92,6 +128,13 @@ public class FridaCatalogActivity extends Activity {
             } else {
                 startService(intent);
             }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopOverlayService() {
+        try {
+            stopService(new Intent(this, NonRootOverlayService.class));
         } catch (Exception ignored) {
         }
     }
@@ -284,7 +327,7 @@ public class FridaCatalogActivity extends Activity {
                     i.setClassName(FridaCatalogActivity.this, "top.niunaijun.blackboxa.view.main.MainActivity");
                     startActivity(i);
                 } catch (Exception ex) {
-                    Toast.makeText(FridaCatalogActivity.this, "Gagal buka VM: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+                    showToast("Gagal buka VM: " + ex.getMessage(), Toast.LENGTH_SHORT);
                 }
             }
         });
@@ -292,20 +335,47 @@ public class FridaCatalogActivity extends Activity {
         vlp.rightMargin = dp(6);
         header.addView(vmBtn, vlp);
 
-        Button gmsBtn = new Button(this);
-        gmsBtn.setText("GMS");
+        final Button gmsBtn = new Button(this);
+        boolean gmsReady = isPkgInstalledInVm("com.google.android.gms");
+        gmsBtn.setText(gmsReady ? "GMS ✓" : "GMS");
         gmsBtn.setTextColor(Color.WHITE);
         gmsBtn.setTextSize(11);
-        gmsBtn.setBackground(cardBg(Color.parseColor("#1D4ED8"), 0, 8));
+        gmsBtn.setBackground(cardBg(Color.parseColor(gmsReady ? "#0F766E" : "#1D4ED8"), 0, 8));
         gmsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                gmsBtn.setEnabled(false);
+                gmsBtn.setText("GMS...");
+                showToast("Menginstall microG (GMS) ke VM...", Toast.LENGTH_SHORT);
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final boolean ok = ensureMicroGInstalledSync();
+                        mainHandler.post(new Runnable() {
+                            @Override public void run() {
+                                gmsBtn.setEnabled(true);
+                                if (ok) {
+                                    gmsBtn.setText("GMS ✓");
+                                    gmsBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 8));
+                                    showToast("microG (Google Services) aktif di VM!", Toast.LENGTH_LONG);
+                                } else {
+                                    gmsBtn.setText("GMS");
+                                    showToast("Gagal install microG, tahan tombol GMS untuk GMS Manager", Toast.LENGTH_LONG);
+                                }
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+        gmsBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
                 try {
                     Intent i = new Intent();
                     i.setClassName(FridaCatalogActivity.this, "top.niunaijun.blackboxa.view.gms.GmsManagerActivity");
                     startActivity(i);
                 } catch (Exception ex) {
-                    Toast.makeText(FridaCatalogActivity.this, "Buka Settings -> GMS Manager di BlackBox", Toast.LENGTH_SHORT).show();
+                    showToast("Buka Settings -> GMS Manager di BlackBox", Toast.LENGTH_SHORT);
                 }
+                return true;
             }
         });
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, dp(36));
@@ -426,32 +496,78 @@ public class FridaCatalogActivity extends Activity {
         }
     }
 
-    private void ensureInstalledAndLaunch(final String pkg, final Button btn, final String originalText) {
+    private boolean ensureMicroGInstalledSync() {
+        if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
+            return true;
+        }
+        boolean anyInstalled = false;
+        String[] apks = new String[] { "GsfProxy.apk", "GmsCore.apk", "FakeStore.apk" };
+        File cacheDir = new File(getCacheDir(), "microg");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        for (String name : apks) {
+            try (InputStream is = getAssets().open("microg/" + name)) {
+                File out = new File(cacheDir, name);
+                try (FileOutputStream fos = new FileOutputStream(out, false)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                    fos.flush();
+                }
+                InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
+                if (res != null && res.success) {
+                    anyInstalled = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!isPkgInstalledInVm("com.google.android.gms")) {
+            try {
+                InstallResult gmsRes = BlackBoxCore.get().installGms(0);
+                if (gmsRes != null && gmsRes.success) anyInstalled = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return isPkgInstalledInVm("com.google.android.gms") || anyInstalled;
+    }
+
+    private void ensureInstalledAndLaunch(final String pkg, final Button btn, final String originalText, final boolean withMod) {
         if (pkg == null || pkg.isEmpty()) {
-            Toast.makeText(this, "Package game tidak ditemukan di script", Toast.LENGTH_SHORT).show();
+            showToast("Package game tidak ditemukan di script", Toast.LENGTH_SHORT);
             return;
         }
-        if (isPkgInstalledInVm(pkg)) {
+        final boolean gameReady = isPkgInstalledInVm(pkg);
+        final boolean gmsReady = isPkgInstalledInVm("com.google.android.gms");
+        if (gameReady && gmsReady) {
+            if (withMod) ensureOverlayStarted();
+            else stopOverlayService();
             BlackBoxCore.get().launchApk(pkg, 0);
             return;
         }
-        if (!isPkgInstalledOnHost(pkg)) {
-            Toast.makeText(this, "Game " + pkg + " belum terpasang di HP kamu", Toast.LENGTH_LONG).show();
+        if (!gameReady && !isPkgInstalledOnHost(pkg)) {
+            showToast("Game " + pkg + " belum terpasang di HP kamu", Toast.LENGTH_LONG);
             return;
         }
         btn.setEnabled(false);
-        btn.setText("Menyiapkan VM (otomatis)...");
-        Toast.makeText(this, "Menginstall " + pkg + " ke VM otomatis...", Toast.LENGTH_SHORT).show();
+        btn.setText(!gmsReady ? "Menyiapkan microG & VM..." : "Menyiapkan VM (otomatis)...");
+        showToast(!gmsReady ? "Menyiapkan microG & " + pkg + " ke VM..." : "Menginstall " + pkg + " ke VM otomatis...", Toast.LENGTH_SHORT);
         new Thread(new Runnable() {
             @Override
             public void run() {
+                if (!gmsReady) {
+                    ensureMicroGInstalledSync();
+                }
                 InstallResult res = null;
                 String err = null;
-                try {
-                    res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
-                } catch (Throwable t) {
-                    err = t.getMessage();
+                boolean installed = isPkgInstalledInVm(pkg);
+                if (!installed) {
+                    try {
+                        res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
+                        installed = (res != null && res.success);
+                    } catch (Throwable t) {
+                        err = t.getMessage();
+                    }
                 }
+                final boolean finalOk = installed;
                 final InstallResult finalRes = res;
                 final String finalErr = err;
                 mainHandler.post(new Runnable() {
@@ -459,11 +575,13 @@ public class FridaCatalogActivity extends Activity {
                     public void run() {
                         btn.setEnabled(true);
                         btn.setText(originalText);
-                        if (finalRes != null && finalRes.success) {
+                        if (finalOk) {
+                            if (withMod) ensureOverlayStarted();
+                            else stopOverlayService();
                             BlackBoxCore.get().launchApk(pkg, 0);
                         } else {
                             String msg = finalErr != null ? finalErr : (finalRes != null ? finalRes.msg : "Unknown error");
-                            Toast.makeText(FridaCatalogActivity.this, "Gagal auto-install VM: " + msg, Toast.LENGTH_LONG).show();
+                            showToast("Gagal auto-install VM: " + msg, Toast.LENGTH_LONG);
                         }
                     }
                 });
@@ -473,10 +591,10 @@ public class FridaCatalogActivity extends Activity {
 
     private void downloadMod(final ScriptEntry e, final Runnable onDone) {
         if (e.downloadUrl == null || e.downloadUrl.isEmpty()) {
-            Toast.makeText(this, "URL unduhan tidak tersedia (mode lokal)", Toast.LENGTH_SHORT).show();
+            showToast("URL unduhan tidak tersedia (mode lokal)", Toast.LENGTH_SHORT);
             return;
         }
-        Toast.makeText(this, "Mengunduh " + e.fileName + "...", Toast.LENGTH_SHORT).show();
+        showToast("Mengunduh " + e.fileName + "...", Toast.LENGTH_SHORT);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -490,7 +608,7 @@ public class FridaCatalogActivity extends Activity {
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            Toast.makeText(FridaCatalogActivity.this, "Berhasil diunduh!", Toast.LENGTH_SHORT).show();
+                            showToast("Berhasil diunduh!", Toast.LENGTH_SHORT);
                             if (onDone != null) onDone.run();
                         }
                     });
@@ -498,7 +616,7 @@ public class FridaCatalogActivity extends Activity {
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            Toast.makeText(FridaCatalogActivity.this, "Gagal unduh: " + ex.getMessage(), Toast.LENGTH_LONG).show();
+                            showToast("Gagal unduh: " + ex.getMessage(), Toast.LENGTH_LONG);
                         }
                     });
                 }
@@ -606,7 +724,7 @@ public class FridaCatalogActivity extends Activity {
                 FridaLoaderHook.clearActiveScript();
                 File cached = getModCacheFile(e.fileName);
                 if (cached.exists()) cached.delete();
-                Toast.makeText(FridaCatalogActivity.this, "Cache mod dibersihkan", Toast.LENGTH_SHORT).show();
+                showToast("Cache mod dibersihkan", Toast.LENGTH_SHORT);
                 showDetail(e);
             }
         });
@@ -669,10 +787,10 @@ public class FridaCatalogActivity extends Activity {
                 boolean ok = FridaLoaderHook.prepareActiveScript(scriptFile.getAbsolutePath());
                 FridaLoaderHook.setTargetPackage(e.pkg);
                 if (!ok) {
-                    Toast.makeText(FridaCatalogActivity.this, "Gagal menyiapkan script", Toast.LENGTH_SHORT).show();
+                    showToast("Gagal menyiapkan script", Toast.LENGTH_SHORT);
                     return;
                 }
-                ensureInstalledAndLaunch(e.pkg, modBtn, modBtnText);
+                ensureInstalledAndLaunch(e.pkg, modBtn, modBtnText, true);
             }
         });
         bottom.addView(modBtn, mlp);
@@ -687,7 +805,7 @@ public class FridaCatalogActivity extends Activity {
         stdBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 FridaLoaderHook.setTargetPackage("NONE");
-                ensureInstalledAndLaunch(e.pkg, stdBtn, stdBtnText);
+                ensureInstalledAndLaunch(e.pkg, stdBtn, stdBtnText, false);
             }
         });
         bottom.addView(stdBtn, slp);
