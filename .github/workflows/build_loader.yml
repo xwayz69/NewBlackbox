@@ -73,7 +73,7 @@ jobs:
             cp /tmp/imgui_build/libs/armeabi-v7a/libfrida_imgui.so app/src/main/jniLibs/armeabi-v7a/
           fi
 
-      - name: Build KittyMemory + Dobby Native Mod Library
+      - name: Build KittyMemory + And64InlineHook Native Mod Library
         run: |
           if [ -f app/src/main/cpp/native_mod.cpp ]; then
             NDK_DIR=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | tail -n 1 || true)
@@ -81,30 +81,31 @@ jobs:
               $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;29.0.13846066"
               NDK_DIR="$ANDROID_HOME/ndk/29.0.13846066"
             fi
-            CMAKE_BIN=$(command -v cmake || ls "$ANDROID_HOME"/cmake/*/bin/cmake 2>/dev/null | tail -n 1)
-            mkdir -p /tmp/native_mod_build
-            git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/native_mod_build/Dobby
-            cp app/src/main/cpp/native_mod.cpp /tmp/native_mod_build/native_mod.cpp
-            cat << 'EOF' > /tmp/native_mod_build/CMakeLists.txt
-          cmake_minimum_required(VERSION 3.18)
-          project(native_mod LANGUAGES C CXX)
-          set(CMAKE_CXX_STANDARD 17)
-          set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
-          set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
-          add_subdirectory(Dobby)
-          add_library(native_mod SHARED native_mod.cpp)
-          target_include_directories(native_mod PRIVATE Dobby/include)
-          target_link_libraries(native_mod dobby_static log)
+            mkdir -p /tmp/native_mod_build/jni
+            git clone --depth 1 https://github.com/Rprop/And64InlineHook.git /tmp/native_mod_build/jni/And64InlineHook
+            cp app/src/main/cpp/native_mod.cpp /tmp/native_mod_build/jni/native_mod.cpp
+            cat << 'EOF' > /tmp/native_mod_build/jni/Application.mk
+          APP_ABI := arm64-v8a armeabi-v7a
+          APP_PLATFORM := android-24
+          APP_STL := c++_static
           EOF
-            for ABI in arm64-v8a armeabi-v7a; do
-              "$CMAKE_BIN" -S /tmp/native_mod_build -B "/tmp/native_mod_build/out_$ABI" \
-                -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
-                -DANDROID_ABI="$ABI" \
-                -DANDROID_PLATFORM=android-24 \
-                -DCMAKE_BUILD_TYPE=Release
-              "$CMAKE_BIN" --build "/tmp/native_mod_build/out_$ABI" --target native_mod -j$(nproc)
-              cp "/tmp/native_mod_build/out_$ABI/libnative_mod.so" "app/src/main/jniLibs/$ABI/"
-            done
+            cat << 'EOF' > /tmp/native_mod_build/jni/Android.mk
+          LOCAL_PATH := $(call my-dir)
+          include $(CLEAR_VARS)
+          LOCAL_MODULE := native_mod
+          LOCAL_C_INCLUDES := $(LOCAL_PATH)/And64InlineHook
+          LOCAL_CPPFLAGS := -std=c++17 -O2 -fvisibility=hidden -fvisibility-inlines-hidden
+          LOCAL_SRC_FILES := native_mod.cpp
+          ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
+            LOCAL_SRC_FILES += And64InlineHook/And64InlineHook.cpp
+          endif
+          LOCAL_LDLIBS := -llog
+          LOCAL_LDFLAGS += -Wl,--strip-all
+          include $(BUILD_SHARED_LIBRARY)
+          EOF
+            "$NDK_DIR/ndk-build" -C /tmp/native_mod_build -j$(nproc)
+            cp /tmp/native_mod_build/libs/arm64-v8a/libnative_mod.so app/src/main/jniLibs/arm64-v8a/
+            cp /tmp/native_mod_build/libs/armeabi-v7a/libnative_mod.so app/src/main/jniLibs/armeabi-v7a/
           fi
 
       - name: Grant gradlew execute permission
