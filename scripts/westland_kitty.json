@@ -5,65 +5,49 @@
       "id": "unli_weapon_durability",
       "label": "Unlimited Weapon Durability",
       "type": "patch",
-      "offset": "0x3FA6340",
+      "offset": "sym:WeaponAttackAction::DecreaseDurability",
       "hex": "C0 03 5F D6",
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "unli_tool_durability",
       "label": "Unlimited Tool Durability",
       "type": "patch",
-      "offset": "0x3F398E8",
+      "offset": "sym:GatheringToolModel::Use",
       "hex": "C0 03 5F D6",
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "tool_never_broken",
       "label": "Tool Never Broken",
       "type": "patch",
-      "offset": "0x3F39894",
+      "offset": "sym:GatheringToolModel::IsBroken",
       "hex": "00 00 80 52 C0 03 5F D6",
-      "enabled": true
-    },
-    {
-      "id": "free_energy",
-      "label": "Free Energy (No Spend)",
-      "type": "patch",
-      "offset": "0x3F0A028",
-      "hex": "C0 03 5F D6",
-      "enabled": true
-    },
-    {
-      "id": "zero_energy_price",
-      "label": "Zero Energy Price",
-      "type": "patch",
-      "offset": "0x3F0A188",
-      "hex": "00 00 80 52 C0 03 5F D6",
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "unlock_recipes",
       "label": "Unlock All Blueprints/Recipes",
       "type": "patch",
-      "offset": "0x3CF1DD8",
+      "offset": "sym:RecipesModel::IsRecipeLearned",
       "hex": "20 00 80 52 C0 03 5F D6",
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "recipes_available",
       "label": "All Recipes Available",
       "type": "patch",
-      "offset": "0x3CF24B4",
+      "offset": "sym:RecipesModel::IsRecipeAvailable",
       "hex": "20 00 80 52 C0 03 5F D6",
-      "enabled": true
+      "enabled": false
     },
     {
       "id": "backpack_slots",
       "label": "Extra Backpack Slots",
       "type": "patch",
-      "offset": "0x3EF58E8",
+      "offset": "sym:BackpackModel::get_HasAdditionalSlots",
       "hex": "20 00 80 52 C0 03 5F D6",
-      "enabled": true
+      "enabled": false
     }
   ]
 }
