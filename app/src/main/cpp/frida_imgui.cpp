@@ -99,12 +99,16 @@ void RenderMenuLocked() {
                 : ImVec4(0.75f, 0.45f, 0.00f, 1.0f);
         ImGui::TextColored(statusColor, "%s", g_StatusText.c_str());
 
-        if (ImGui::Button("Katalog Game")) {
+        if (ImGui::Button("Katalog")) {
             g_EventQueue.push_back("action|catalog|0");
         }
         ImGui::SameLine();
-        if (ImGui::Button("Minimize Menu")) {
+        if (ImGui::Button("Minimize")) {
             g_EventQueue.push_back("action|close|0");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Matikan")) {
+            g_EventQueue.push_back("action|stop|0");
         }
 
         ImGui::Separator();
