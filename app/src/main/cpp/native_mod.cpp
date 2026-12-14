@@ -1,6 +1,7 @@
 #include <android/log.h>
 #include <arpa/inet.h>
 #include <dlfcn.h>
+#include <link.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -354,7 +355,72 @@ void BridgeSendLine(const std::string& line) {
     }
 }
 
-void* FindCSharpSystemType(void* il2cppHandle, const char* className) {
+void* ResolveElfExport(uintptr_t base, const char* name) {
+    if (!base || !name) return nullptr;
+    const ElfW(Ehdr)* ehdr = (const ElfW(Ehdr)*)base;
+    if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG) != 0) return nullptr;
+    const ElfW(Phdr)* phdr = (const ElfW(Phdr)*)(base + ehdr->e_phoff);
+    const ElfW(Dyn)* dyn = nullptr;
+    for (int i = 0; i < ehdr->e_phnum; ++i) {
+        if (phdr[i].p_type == PT_DYNAMIC) {
+            dyn = (const ElfW(Dyn)*)(base + phdr[i].p_vaddr);
+            break;
+        }
+    }
+    if (!dyn) return nullptr;
+    const ElfW(Sym)* symtab = nullptr;
+    const char* strtab = nullptr;
+    const uint32_t* hash = nullptr;
+    const uint32_t* gnuHash = nullptr;
+    for (const ElfW(Dyn)* d = dyn; d->d_tag != DT_NULL; ++d) {
+        if (d->d_tag == DT_SYMTAB) symtab = (const ElfW(Sym)*)(base + d->d_un.d_ptr);
+        else if (d->d_tag == DT_STRTAB) strtab = (const char*)(base + d->d_un.d_ptr);
+        else if (d->d_tag == DT_HASH) hash = (const uint32_t*)(base + d->d_un.d_ptr);
+        else if (d->d_tag == DT_GNU_HASH) gnuHash = (const uint32_t*)(base + d->d_un.d_ptr);
+    }
+    if (!symtab || !strtab) return nullptr;
+    if (hash) {
+        uint32_t nchain = hash[1];
+        for (uint32_t i = 0; i < nchain; ++i) {
+            if (symtab[i].st_value && strcmp(strtab + symtab[i].st_name, name) == 0) {
+                return (void*)(base + symtab[i].st_value);
+            }
+        }
+    } else if (gnuHash) {
+        uint32_t nbuckets = gnuHash[0];
+        uint32_t symoffset = gnuHash[1];
+        uint32_t bloomSize = gnuHash[2];
+        const uintptr_t* bloom = (const uintptr_t*)(gnuHash + 4);
+        const uint32_t* buckets = (const uint32_t*)(bloom + bloomSize);
+        const uint32_t* chain = buckets + nbuckets;
+        uint32_t h = 5381;
+        for (const unsigned char* s = (const unsigned char*)name; *s; ++s) {
+            h = (h << 5) + h + *s;
+        }
+        uint32_t idx = buckets[h % nbuckets];
+        if (idx >= symoffset) {
+            for (;;) {
+                const uint32_t ch = chain[idx - symoffset];
+                if (((h ^ ch) >> 1) == 0) {
+                    if (symtab[idx].st_value && strcmp(strtab + symtab[idx].st_name, name) == 0) {
+                        return (void*)(base + symtab[idx].st_value);
+                    }
+                }
+                if (ch & 1) break;
+                idx++;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void* ResolveIl2CppExport(uintptr_t base, void* handle, const char* name) {
+    void* p = dlsym(handle, name);
+    if (p) return p;
+    return ResolveElfExport(base, name);
+}
+
+void* FindCSharpSystemType(uintptr_t base, void* il2cppHandle, const char* className) {
     typedef void* (*DomainGetFn)();
     typedef void* (*ThreadAttachFn)(void*);
     typedef void** (*DomainGetAsmsFn)(void*, size_t*);
@@ -366,14 +432,14 @@ void* FindCSharpSystemType(void* il2cppHandle, const char* className) {
 
     static bool attached = false;
     static void* csharpImg = nullptr;
-    auto domainGet = (DomainGetFn)dlsym(il2cppHandle, "il2cpp_domain_get");
-    auto threadAttach = (ThreadAttachFn)dlsym(il2cppHandle, "il2cpp_thread_attach");
-    auto domainAsms = (DomainGetAsmsFn)dlsym(il2cppHandle, "il2cpp_domain_get_assemblies");
-    auto asmImg = (AsmGetImgFn)dlsym(il2cppHandle, "il2cpp_assembly_get_image");
-    auto imgName = (ImgGetNameFn)dlsym(il2cppHandle, "il2cpp_image_get_name");
-    auto classFromName = (ClassFromNameFn)dlsym(il2cppHandle, "il2cpp_class_from_name");
-    auto classGetType = (ClassGetTypeFn)dlsym(il2cppHandle, "il2cpp_class_get_type");
-    auto typeGetObj = (TypeGetObjFn)dlsym(il2cppHandle, "il2cpp_type_get_object");
+    auto domainGet = (DomainGetFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_domain_get");
+    auto threadAttach = (ThreadAttachFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_thread_attach");
+    auto domainAsms = (DomainGetAsmsFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_domain_get_assemblies");
+    auto asmImg = (AsmGetImgFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_assembly_get_image");
+    auto imgName = (ImgGetNameFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_image_get_name");
+    auto classFromName = (ClassFromNameFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_class_from_name");
+    auto classGetType = (ClassGetTypeFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_class_get_type");
+    auto typeGetObj = (TypeGetObjFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_type_get_object");
     if (!domainGet || !threadAttach || !domainAsms || !asmImg || !imgName || !classFromName || !classGetType || !typeGetObj) {
         return nullptr;
     }
@@ -408,9 +474,9 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
     static void* typeMonster = nullptr;
     static void* typeCollect = nullptr;
     static int tickCount = 0;
-    if (!typePlayer) typePlayer = FindCSharpSystemType(il2cppHandle, "ClientPlayerCtrl");
-    if (!typeMonster) typeMonster = FindCSharpSystemType(il2cppHandle, "Monster");
-    if (!typeCollect) typeCollect = FindCSharpSystemType(il2cppHandle, "CollectObject");
+    if (!typePlayer) typePlayer = FindCSharpSystemType(base, il2cppHandle, "ClientPlayerCtrl");
+    if (!typeMonster) typeMonster = FindCSharpSystemType(base, il2cppHandle, "Monster");
+    if (!typeCollect) typeCollect = FindCSharpSystemType(base, il2cppHandle, "CollectObject");
 
     typedef void* (*GetMainCamFn)();
     typedef void (*W2SFn)(void*, const Vec3*, int, Vec3*);
@@ -596,7 +662,7 @@ void* ModWorkerThread(void*) {
                 BridgeSendLine(cfgHud);
             }
         }
-        if (hasLastIsleEsp && g_EspEnabled.load() && il2cppHandle && il2cppBase) {
+        if (hasLastIsleEsp && g_EspEnabled.load() && il2cppBase) {
             LastIsleEspTick(il2cppBase, il2cppHandle);
             usleep(80000);
         } else {
