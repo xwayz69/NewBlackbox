@@ -176,6 +176,7 @@ public class FridaCatalogActivity extends Activity {
         outer.addView(toastBanner, tlp);
 
         setContentView(outer);
+        backupMicroGToSharedAsync();
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (prefs.getBoolean(KEY_AUTO_REFRESH, true)) {
             loadCatalogAsync();
@@ -1160,15 +1161,36 @@ public class FridaCatalogActivity extends Activity {
                 { "FakeStore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" },
                 { "GmsCore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" }
         };
-        File cacheDir = new File(getFilesDir(), "microg");
-        if (!cacheDir.exists()) cacheDir.mkdirs();
+        File sharedDir = new File(FRDJS_DIR, "microg");
+        if (!sharedDir.exists()) sharedDir.mkdirs();
+        File internalDir = new File(getFilesDir(), "microg");
+        if (!internalDir.exists()) internalDir.mkdirs();
+        File cacheDir = (sharedDir.exists() && sharedDir.canWrite()) ? sharedDir : internalDir;
+
         for (int i = 0; i < apks.length; i++) {
             String name = apks[i][0];
             String url = apks[i][1];
             String stepLabel = "(" + (i + 1) + "/" + apks.length + ")";
+            File sharedFile = new File(sharedDir, name);
+            File internalFile = new File(internalDir, name);
             File out = new File(cacheDir, name);
-            if (!out.exists() || out.length() == 0) {
-                showProgress("Menyiapkan microG (GMS)", "Mengunduh " + name + " " + stepLabel + "...", 0, "Menghubungkan ke server...");
+            if (sharedFile.exists() && sharedFile.length() > 0) {
+                out = sharedFile;
+            } else if (internalFile.exists() && internalFile.length() > 0) {
+                out = internalFile;
+                if (sharedDir.exists() && sharedDir.canWrite()) {
+                    try (FileInputStream fis = new FileInputStream(internalFile);
+                         FileOutputStream fos = new FileOutputStream(sharedFile, false)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                        fos.flush();
+                        out = sharedFile;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } else if (!out.exists() || out.length() == 0) {
+                showProgress("Menyiapkan microG (GMS)", "Mengunduh " + name + " " + stepLabel + "...", 0, "Disimpan ke " + cacheDir.getAbsolutePath());
                 downloadBinaryTo(url, out, "Menyiapkan microG (GMS)", "Mengunduh " + name + " " + stepLabel + "...");
             }
             if (out.exists() && out.length() > 0) {
@@ -1181,6 +1203,33 @@ public class FridaCatalogActivity extends Activity {
             }
         }
         return isPkgInstalledInVm("com.google.android.gms") || anyInstalled;
+    }
+
+    private void backupMicroGToSharedAsync() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                File internalDir = new File(getFilesDir(), "microg");
+                File sharedDir = new File(FRDJS_DIR, "microg");
+                if (!internalDir.exists()) return;
+                if (!sharedDir.exists()) sharedDir.mkdirs();
+                if (!sharedDir.exists() || !sharedDir.canWrite()) return;
+                String[] names = new String[] { "GsfProxy.apk", "FakeStore.apk", "GmsCore.apk" };
+                for (String name : names) {
+                    File src = new File(internalDir, name);
+                    File dst = new File(sharedDir, name);
+                    if (src.exists() && src.length() > 0 && (!dst.exists() || dst.length() == 0)) {
+                        try (FileInputStream fis = new FileInputStream(src);
+                             FileOutputStream fos = new FileOutputStream(dst, false)) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                            fos.flush();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+        }).start();
     }
 
     private void ensureInstalledAndLaunch(final String pkg, final Button btn, final String originalText, final boolean withMod) {
