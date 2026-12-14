@@ -96,15 +96,18 @@ public class NonRootOverlayService extends Service {
         @Override public void run() {
             if (!running) return;
             boolean hasVirtual = false;
+            boolean virtualForeground = false;
             try {
                 ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
                 if (am != null) {
                     List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
                     if (procs != null) {
                         for (ActivityManager.RunningAppProcessInfo p : procs) {
-                            if (p.processName != null && p.processName.contains(":p")
-                                    && p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE) {
+                            if (p.processName != null && p.processName.contains(":p")) {
                                 hasVirtual = true;
+                                if (p.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+                                    virtualForeground = true;
+                                }
                                 break;
                             }
                         }
@@ -114,11 +117,14 @@ public class NonRootOverlayService extends Service {
             }
             if (hasVirtual) {
                 sawVirtualProcess = true;
-            } else if (sawVirtualProcess || (System.currentTimeMillis() - startTimeMs > 10000L)) {
+                int vis = virtualForeground ? View.VISIBLE : View.GONE;
+                if (espView != null && espView.getVisibility() != vis) espView.setVisibility(vis);
+                if (menuRoot != null && menuRoot.getVisibility() != vis) menuRoot.setVisibility(vis);
+            } else if (sawVirtualProcess || (System.currentTimeMillis() - startTimeMs > 15000L)) {
                 stopSelf();
                 return;
             }
-            mainHandler.postDelayed(this, 2000L);
+            mainHandler.postDelayed(this, 1500L);
         }
     };
 
