@@ -191,6 +191,12 @@ struct HookState {
 constexpr int MAX_HOOKS = 32;
 HookState g_Hooks[MAX_HOOKS];
 std::atomic<int> g_EspHookSlot{-1};
+std::atomic<bool> g_AimAssistEnabled{false};
+std::atomic<float> g_AimSmooth{1.0f};
+std::atomic<bool> g_HasAimTarget{false};
+std::atomic<float> g_BestAimYaw{0.0f};
+std::atomic<float> g_BestAimPitch{0.0f};
+std::atomic<long long> g_BestAimTimeMs{0};
 typedef void (*CamUpdateInputFn)(void*, float);
 CamUpdateInputFn g_OrigCamUpdateInput = nullptr;
 std::atomic<bool> g_CamUpdateHooked{false};
@@ -199,6 +205,27 @@ void HookCamUpdateInput(void* self, float frameTime) {
     TryRunLastIsleEspOnUnityMain();
     if (g_OrigCamUpdateInput) {
         g_OrigCamUpdateInput(self, frameTime);
+    }
+    if (self && g_AimAssistEnabled.load(std::memory_order_relaxed) &&
+        g_HasAimTarget.load(std::memory_order_relaxed)) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+        if (nowMs - g_BestAimTimeMs.load(std::memory_order_relaxed) <= 150) {
+            float curPitch = *(float*)((uintptr_t)self + 0x154);
+            float curYaw = *(float*)((uintptr_t)self + 0x158);
+            float targetYaw = g_BestAimYaw.load(std::memory_order_relaxed);
+            float targetPitch = g_BestAimPitch.load(std::memory_order_relaxed);
+            float dYaw = targetYaw - curYaw;
+            while (dYaw > 180.0f) dYaw -= 360.0f;
+            while (dYaw < -180.0f) dYaw += 360.0f;
+            float dPitch = targetPitch - curPitch;
+            float sm = g_AimSmooth.load(std::memory_order_relaxed);
+            if (sm < 0.05f) sm = 0.05f;
+            if (sm > 1.0f) sm = 1.0f;
+            *(float*)((uintptr_t)self + 0x154) = curPitch + dPitch * sm;
+            *(float*)((uintptr_t)self + 0x158) = curYaw + dYaw * sm;
+        }
     }
 }
 uintptr_t ResolveIl2CppMethodBySym(uintptr_t base, void* handle, const std::string& symSpec);
@@ -631,12 +658,51 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     bool hasLocalPlayer = false;
     bool first = true;
 
-    auto appendBox = [&](const Vec3& pos, float heightWorld, const char* label, const char* color) {
+    bool aimOn = g_AimAssistEnabled.load(std::memory_order_relaxed);
+    float fovNorm = g_FovRadius.load(std::memory_order_relaxed);
+    float fovPx = (fovNorm > 0.0f ? fovNorm : 0.25f) * (float)ch;
+    float bestWorldDist = 999999.0f;
+    bool bestIsPlayer = false;
+    bool foundAim = false;
+    float bestAimYaw = 0.0f, bestAimPitch = 0.0f;
+
+    auto considerAim = [&](const Vec3& pos, float aimHeight, const Vec3& spFoot, bool isPlayer) {
+        if (!aimOn || spFoot.z <= 0.1f) return;
+        float scrX = spFoot.x;
+        float scrY = (float)ch - spFoot.y;
+        float sdx = scrX - (float)cw * 0.5f;
+        float sdy = scrY - (float)ch * 0.5f;
+        if (sqrtf(sdx * sdx + sdy * sdy) > fovPx) return;
+        if (bestIsPlayer && !isPlayer) return;
+
+        float dx = pos.x - camPos.x;
+        float dy = (pos.y + aimHeight) - camPos.y;
+        float dz = pos.z - camPos.z;
+        float wDist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (wDist > 200.0f) return;
+
+        if ((!bestIsPlayer && isPlayer) || wDist < bestWorldDist) {
+            float hDist = sqrtf(dx * dx + dz * dz);
+            if (hDist > 0.01f) {
+                bestWorldDist = wDist;
+                if (isPlayer) bestIsPlayer = true;
+                bestAimYaw = atan2f(dx, dz) * 57.2957795f;
+                bestAimPitch = -atan2f(dy, hDist) * 57.2957795f;
+                foundAim = true;
+            }
+        }
+    };
+
+    auto appendBox = [&](const Vec3& pos, float heightWorld, const char* label, const char* color, bool checkAim, bool isPlayer) {
         Vec3 spFoot{}, spHead{};
         Vec3 headPos{pos.x, pos.y + heightWorld, pos.z};
         w2s(cam, &pos, 2, &spFoot);
         w2s(cam, &headPos, 2, &spHead);
         if (spFoot.z <= 0.1f || spHead.z <= 0.1f) return;
+
+        if (checkAim) {
+            considerAim(pos, isPlayer ? 1.45f : 1.25f, spFoot, isPlayer);
+        }
 
         float nx = spFoot.x / (float)cw;
         float nyFoot = 1.0f - (spFoot.y / (float)ch);
@@ -677,7 +743,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                 if (!tr) continue;
                 Vec3 pos{};
                 getPos(tr, &pos);
-                appendBox(pos, 1.75f, "Player", "#EF4444");
+                appendBox(pos, 1.75f, "Player", "#EF4444", true, true);
                 pCount++;
             }
         }
@@ -695,52 +761,83 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                 if (!tr) continue;
                 Vec3 pos{};
                 getPos(tr, &pos);
-                appendBox(pos, 1.7f, "Monster", "#F59E0B");
+                appendBox(pos, 1.7f, "Monster", "#F59E0B", true, false);
                 mCount++;
             }
         }
     }
 
+    static std::vector<Vec3> cachedCollects;
     if (hasLocalPlayer && typeCollect) {
-        void* arr = findObjs(typeCollect);
-        if (arr) {
-            uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
-            if (len > 48) len = 48;
-            for (uint32_t i = 0; i < len; ++i) {
-                void* c = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
-                if (!c || !collectIsAlive(c)) continue;
-                void* tr = getTr(c);
-                if (!tr) continue;
-                Vec3 pos{};
-                getPos(tr, &pos);
-                appendBox(pos, 1.0f, "Gather", "#10B981");
-                cCount++;
+        if (tickCount % 20 == 0) {
+            cachedCollects.clear();
+            void* arr = findObjs(typeCollect);
+            if (arr) {
+                uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
+                if (len > 48) len = 48;
+                for (uint32_t i = 0; i < len; ++i) {
+                    void* c = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
+                    if (!c || !collectIsAlive(c)) continue;
+                    void* tr = getTr(c);
+                    if (!tr) continue;
+                    Vec3 pos{};
+                    getPos(tr, &pos);
+                    cachedCollects.push_back(pos);
+                }
             }
         }
+        for (const auto& pos : cachedCollects) {
+            appendBox(pos, 1.0f, "Gather", "#10B981", false, false);
+            cCount++;
+        }
+    } else if (!hasLocalPlayer) {
+        cachedCollects.clear();
+    }
+
+    if (foundAim) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+        g_BestAimYaw.store(bestAimYaw, std::memory_order_relaxed);
+        g_BestAimPitch.store(bestAimPitch, std::memory_order_relaxed);
+        g_BestAimTimeMs.store(nowMs, std::memory_order_relaxed);
+        g_HasAimTarget.store(true, std::memory_order_relaxed);
+    } else {
+        g_HasAimTarget.store(false, std::memory_order_relaxed);
     }
 
     json += "]";
     tickCount++;
 
     std::vector<std::string> batch;
-    char fovBuf[64];
-    snprintf(fovBuf, sizeof(fovBuf), "FOV:%.3f", g_FovRadius.load());
-    batch.emplace_back(fovBuf);
+    static float lastSentFov = -1.0f;
+    if (fabsf(fovNorm - lastSentFov) > 0.001f || (tickCount % 30 == 0)) {
+        lastSentFov = fovNorm;
+        char fovBuf[64];
+        snprintf(fovBuf, sizeof(fovBuf), "FOV:%.3f", fovNorm);
+        batch.emplace_back(fovBuf);
+    }
     char hudBuf[160];
-    snprintf(hudBuf, sizeof(hudBuf), "HUD:Hooks=%d | P:%d M:%d G:%d | %dx%d",
-             g_NextHookIdx, pCount, mCount, cCount, cw, ch);
+    snprintf(hudBuf, sizeof(hudBuf), "HUD:Hooks=%d | P:%d M:%d G:%d | Aim:%s",
+             g_NextHookIdx, pCount, mCount, cCount, aimOn ? "ON" : "OFF");
     batch.emplace_back(hudBuf);
-    batch.emplace_back("ESP:" + json);
+    if (g_EspEnabled.load(std::memory_order_relaxed)) {
+        batch.emplace_back("ESP:" + json);
+    } else {
+        batch.emplace_back("ESP:[]");
+    }
     QueueBridgeLines(batch);
 }
 
 pthread_mutex_t g_QueueMutex = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t g_QueueCond = PTHREAD_COND_INITIALIZER;
 std::vector<std::string> g_SendQueue;
 
 void QueueBridgeLines(const std::vector<std::string>& lines) {
     pthread_mutex_lock(&g_QueueMutex);
     if (g_SendQueue.size() > 16) g_SendQueue.clear();
     for (const auto& l : lines) g_SendQueue.push_back(l);
+    pthread_cond_signal(&g_QueueCond);
     pthread_mutex_unlock(&g_QueueMutex);
 }
 
@@ -748,7 +845,7 @@ uintptr_t g_Il2CppBase = 0;
 void* g_Il2CppHandle = nullptr;
 
 void TryRunLastIsleEspOnUnityMain() {
-    if (!g_EspEnabled.load(std::memory_order_relaxed) || !g_Il2CppBase) return;
+    if ((!g_EspEnabled.load(std::memory_order_relaxed) && !g_AimAssistEnabled.load(std::memory_order_relaxed)) || !g_Il2CppBase) return;
     static thread_local bool inTick = false;
     static long long lastTickMs = 0;
     if (inTick) return;
@@ -756,7 +853,7 @@ void TryRunLastIsleEspOnUnityMain() {
     struct timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
     long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-    if (nowMs - lastTickMs < 80) return;
+    if (nowMs - lastTickMs < 16) return;
 
     inTick = true;
     lastTickMs = nowMs;
@@ -796,7 +893,7 @@ void* ModWorkerThread(void*) {
     EnsureBridgeConnected();
     while (true) {
         if (g_BridgeSock < 0) {
-            if (++reconnectTicks >= 33) {
+            if (++reconnectTicks >= 40) {
                 reconnectTicks = 0;
                 EnsureBridgeConnected();
             }
@@ -810,7 +907,9 @@ void* ModWorkerThread(void*) {
                 rules = ReadConfigFile();
                 ApplyRules(rules);
                 bool espFlag = false;
+                bool aimFlag = false;
                 float fovVal = 0.0f;
+                float smoothVal = 1.0f;
                 hasLastIsleEsp = false;
                 for (const auto& r : rules) {
                     if (r.type == "esp_lastisle") {
@@ -818,18 +917,24 @@ void* ModWorkerThread(void*) {
                         espFlag = r.enabled;
                     } else if (r.type == "esp_fov") {
                         fovVal = r.enabled ? (float)r.value : 0.0f;
+                    } else if (r.type == "aim_assist") {
+                        aimFlag = r.enabled;
+                    } else if (r.type == "aim_smooth") {
+                        smoothVal = r.enabled ? (float)r.value : 1.0f;
                     }
                 }
                 auto msIt = g_HookIndexMap.find("move_speed");
-                if (msIt != g_HookIndexMap.end()) {
+                if (msIt != g_HookIndexMap.end() && g_EspHookSlot.load() < 0) {
                     g_EspHookSlot.store(msIt->second, std::memory_order_relaxed);
                 }
                 g_EspEnabled.store(espFlag);
                 g_FovRadius.store(fovVal);
+                g_AimAssistEnabled.store(aimFlag);
+                g_AimSmooth.store(smoothVal);
 
                 char cfgHud[192];
-                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d fov=%.2f slot=%d",
-                         rules.size(), g_NextHookIdx, (int)espFlag, fovVal, g_EspHookSlot.load());
+                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d aim=%d fov=%.2f slot=%d",
+                         rules.size(), g_NextHookIdx, (int)espFlag, (int)aimFlag, fovVal, g_EspHookSlot.load());
                 WriteDebugLog(cfgHud);
                 BridgeSendLine(cfgHud);
             }
@@ -837,13 +942,26 @@ void* ModWorkerThread(void*) {
 
         std::vector<std::string> pending;
         pthread_mutex_lock(&g_QueueMutex);
+        if (g_SendQueue.empty()) {
+            struct timespec wakeTs{};
+            clock_gettime(CLOCK_REALTIME, &wakeTs);
+            wakeTs.tv_nsec += 25000000L; // 25ms max wait
+            if (wakeTs.tv_nsec >= 1000000000L) {
+                wakeTs.tv_sec += 1;
+                wakeTs.tv_nsec -= 1000000000L;
+            }
+            pthread_cond_timedwait(&g_QueueCond, &g_QueueMutex, &wakeTs);
+        }
         pending.swap(g_SendQueue);
         pthread_mutex_unlock(&g_QueueMutex);
-        for (const auto& line : pending) {
-            BridgeSendLine(line);
+        if (!pending.empty()) {
+            std::string combined;
+            for (size_t i = 0; i < pending.size(); ++i) {
+                combined += pending[i];
+                if (i + 1 < pending.size()) combined += '\n';
+            }
+            BridgeSendLine(combined);
         }
-
-        usleep(30000);
     }
     return nullptr;
 }
