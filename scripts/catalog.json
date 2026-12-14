@@ -2,6 +2,20 @@
   "version": 2,
   "mods": [
     {
+      "id": "ffmax",
+      "title": "Free Fire MAX",
+      "package": "com.dts.freefiremax",
+      "version": "2.133.1",
+      "file": "ffmax_kitty.json",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/ffmax_kitty.json",
+      "features": [
+        "Read-Only ESP (Zero Hook, Safe)",
+        "Enemy Box, HP, Distance & Knock Tag",
+        "Draw Aim FOV Circle",
+        "Aim Assist + Skip Knocked + Smoothness"
+      ]
+    },
+    {
       "id": "lastisle",
       "title": "Last Island of Survival",
       "package": "com.chuangg.lastisle.and",
