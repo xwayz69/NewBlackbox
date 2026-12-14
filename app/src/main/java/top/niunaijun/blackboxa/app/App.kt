@@ -5,7 +5,9 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -93,7 +95,25 @@ class App : Application() {
                     }
                 }
 
+                private fun syncActivityOrientation(activity: Activity) {
+                    try {
+                        if (BlackBoxCore.get().isMainProcess) return
+                        if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                            val info = activity.packageManager.getActivityInfo(activity.componentName, 0)
+                            if (info.screenOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                                activity.requestedOrientation = info.screenOrientation
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                    syncActivityOrientation(activity)
+                }
+
                 override fun onActivityResumed(activity: Activity) {
+                    syncActivityOrientation(activity)
                     val pkg = targetPackage
                     if (!gadgetScheduled && pkg != null && !BlackBoxCore.get().isMainProcess) {
                         gadgetScheduled = true
