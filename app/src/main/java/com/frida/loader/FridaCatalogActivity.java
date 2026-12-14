@@ -683,6 +683,26 @@ public class FridaCatalogActivity extends Activity {
             }
         });
         gmsCard.addView(gmsInstallBtn);
+        if (gmsOk) {
+            Button gmsRemoveBtn = settingsActionBtn("Hapus GMS dari VM (Jika Game FC)", "#EF4444");
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, dp(42));
+            rlp.topMargin = dp(8);
+            gmsRemoveBtn.setLayoutParams(rlp);
+            gmsRemoveBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    new Thread(new Runnable() {
+                        @Override public void run() {
+                            try { BlackBoxCore.get().uninstallGms(0); } catch (Throwable ignored) {}
+                            showToast("GMS dihapus dari VM", Toast.LENGTH_SHORT);
+                            mainHandler.post(new Runnable() {
+                                @Override public void run() { showSettings(); }
+                            });
+                        }
+                    }).start();
+                }
+            });
+            gmsCard.addView(gmsRemoveBtn);
+        }
         body.addView(gmsCard, settingsCardLp());
 
         // Card 3: Tembolok aplikasi
@@ -1151,31 +1171,26 @@ public class FridaCatalogActivity extends Activity {
             return;
         }
         final boolean gameReady = isPkgInstalledInVm(pkg);
-        final boolean gmsReady = isPkgInstalledInVm("com.google.android.gms");
-        if (gameReady && gmsReady) {
+        if (gameReady) {
             if (withMod) ensureOverlayStarted();
             else stopOverlayService();
             BlackBoxCore.get().launchApk(pkg, 0);
             return;
         }
-        if (!gameReady && !isPkgInstalledOnHost(pkg)) {
+        if (!isPkgInstalledOnHost(pkg)) {
             showToast("Game " + pkg + " belum terpasang di HP kamu", Toast.LENGTH_LONG);
             return;
         }
         btn.setEnabled(false);
         btn.setText("Menyiapkan VM...");
-        showProgress("Menyiapkan Game di VM", "Memeriksa layanan & paket game...", -1, pkg);
+        showProgress("Menyiapkan Game di VM", "Menginstall " + pkg + " ke VM otomatis...", -1, "Menyalin APK dari HP ke ruang virtual...");
         new Thread(new Runnable() {
             @Override
             public void run() {
-                if (!gmsReady) {
-                    ensureMicroGInstalledSync();
-                }
                 InstallResult res = null;
                 String err = null;
                 boolean installed = isPkgInstalledInVm(pkg);
                 if (!installed) {
-                    showProgress("Menyiapkan Game di VM", "Menginstall " + pkg + " ke VM otomatis...", -1, "Menyalin APK dari HP ke ruang virtual...");
                     try {
                         res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
                         installed = (res != null && res.success);
@@ -1225,16 +1240,11 @@ public class FridaCatalogActivity extends Activity {
                             fos.flush();
                         }
                     }
-                    if (!e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg)) {
-                        if (!isPkgInstalledInVm("com.google.android.gms")) {
-                            ensureMicroGInstalledSync();
-                        }
-                        if (!isPkgInstalledInVm(e.pkg)) {
-                            showProgress("Auto-Install VM", "Memasukkan " + e.title + " ke VM...", -1, "Otomatis menambahkan game dari HP ke VM...");
-                            try {
-                                BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
-                            } catch (Throwable ignored) {
-                            }
+                    if (!e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg) && !isPkgInstalledInVm(e.pkg)) {
+                        showProgress("Auto-Install VM", "Memasukkan " + e.title + " ke VM...", -1, "Otomatis menambahkan game dari HP ke VM...");
+                        try {
+                            BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
+                        } catch (Throwable ignored) {
                         }
                     }
                     hideProgress();
