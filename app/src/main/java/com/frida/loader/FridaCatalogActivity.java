@@ -274,10 +274,13 @@ public class FridaCatalogActivity extends Activity {
         return true;
     }
 
+    private boolean microgVerifiedThisSession = false;
+
     private boolean areAllSetupReady() {
         return hasNotificationPermission()
                 && hasOverlayPermission()
                 && hasStoragePermission()
+                && microgVerifiedThisSession
                 && isPkgInstalledInVm("com.google.android.gms")
                 && isPkgInstalledInVm("com.android.vending");
     }
@@ -321,7 +324,9 @@ public class FridaCatalogActivity extends Activity {
         final boolean notifOk = hasNotificationPermission();
         final boolean overlayOk = hasOverlayPermission();
         final boolean storageOk = hasStoragePermission();
-        final boolean gmsOk = isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending");
+        final boolean gmsOk = microgVerifiedThisSession
+                && isPkgInstalledInVm("com.google.android.gms")
+                && isPkgInstalledInVm("com.android.vending");
 
         body.addView(setupItemCard(
                 "1. Pemberitahuan (Notifikasi)",
@@ -1403,10 +1408,6 @@ public class FridaCatalogActivity extends Activity {
     }
 
     private boolean ensureMicroGInstalledSync() {
-        if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
-            return true;
-        }
-        boolean anyInstalled = false;
         String[][] apks = new String[][] {
                 { "GsfProxy.apk", "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" },
                 { "FakeStore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" },
@@ -1445,21 +1446,23 @@ public class FridaCatalogActivity extends Activity {
                 downloadBinaryTo(url, out, "Menyiapkan microG (GMS)", "Mengunduh " + name + " " + stepLabel + "...");
             }
             if (out.exists() && out.length() > 0) {
-                showProgress("Menyiapkan microG (GMS)", "Menginstall " + name + " ke VM " + stepLabel + "...", -1, "Memasang ke ruang virtual...");
+                showProgress("Menyiapkan microG (GMS)", "Menginstall " + name + " ke VM " + stepLabel + "...", -1, "Memasang dari cache lokal ke ruang virtual...");
                 try {
-                    InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
-                    if (res != null && res.success) anyInstalled = true;
+                    BlackBoxCore.get().installPackageAsUser(out, 0);
                 } catch (Throwable ignored) {
                 }
             }
         }
         for (int i = 0; i < 8; i++) {
             if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
+                microgVerifiedThisSession = true;
                 return true;
             }
             try { Thread.sleep(250); } catch (InterruptedException ignored) {}
         }
-        return isPkgInstalledInVm("com.google.android.gms") || anyInstalled;
+        boolean ok = isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending");
+        microgVerifiedThisSession = ok;
+        return ok;
     }
 
     private void backupMicroGToSharedAsync() {
