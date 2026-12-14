@@ -16,6 +16,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -35,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -52,6 +54,11 @@ public class FridaCatalogActivity extends Activity {
     private final List<ScriptEntry> catalogEntries = new ArrayList<>();
     private LinearLayout rootContainer;
     private TextView toastBanner;
+    private FrameLayout progressOverlay;
+    private TextView progressTitleTv;
+    private TextView progressDescTv;
+    private ProgressBar progressBar;
+    private TextView progressDetailTv;
     private final Runnable hideToastRunnable = new Runnable() {
         @Override public void run() {
             if (toastBanner != null) toastBanner.setVisibility(View.GONE);
@@ -78,6 +85,46 @@ public class FridaCatalogActivity extends Activity {
         rootContainer.setBackgroundColor(Color.parseColor("#0B1120"));
         outer.addView(rootContainer, new FrameLayout.LayoutParams(-1, -1));
 
+        progressOverlay = new FrameLayout(this);
+        progressOverlay.setBackgroundColor(Color.parseColor("#B3000000"));
+        progressOverlay.setClickable(true);
+        progressOverlay.setFocusable(true);
+        progressOverlay.setVisibility(View.GONE);
+
+        LinearLayout pCard = new LinearLayout(this);
+        pCard.setOrientation(LinearLayout.VERTICAL);
+        pCard.setBackground(cardBg(Color.parseColor("#162032"), Color.parseColor("#38BDF8"), 16));
+        pCard.setPadding(dp(20), dp(18), dp(20), dp(18));
+
+        progressTitleTv = new TextView(this);
+        progressTitleTv.setTextColor(Color.WHITE);
+        progressTitleTv.setTextSize(16);
+        progressTitleTv.setTypeface(Typeface.DEFAULT_BOLD);
+        pCard.addView(progressTitleTv);
+
+        progressDescTv = new TextView(this);
+        progressDescTv.setTextColor(Color.parseColor("#CBD5E1"));
+        progressDescTv.setTextSize(13);
+        progressDescTv.setPadding(0, dp(6), 0, dp(12));
+        pCard.addView(progressDescTv);
+
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, dp(10));
+        pCard.addView(progressBar, pblp);
+
+        progressDetailTv = new TextView(this);
+        progressDetailTv.setTextColor(Color.parseColor("#93C5FD"));
+        progressDetailTv.setTextSize(12);
+        progressDetailTv.setPadding(0, dp(8), 0, 0);
+        pCard.addView(progressDetailTv);
+
+        FrameLayout.LayoutParams pclp = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        pclp.leftMargin = dp(24);
+        pclp.rightMargin = dp(24);
+        progressOverlay.addView(pCard, pclp);
+        outer.addView(progressOverlay, new FrameLayout.LayoutParams(-1, -1));
+
         toastBanner = new TextView(this);
         toastBanner.setTextColor(Color.parseColor("#F8FAFC"));
         toastBanner.setTextSize(13);
@@ -98,6 +145,32 @@ public class FridaCatalogActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+    }
+
+    private void showProgress(final String title, final String desc, final int percent, final String detail) {
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                if (progressOverlay == null) return;
+                progressOverlay.setVisibility(View.VISIBLE);
+                progressTitleTv.setText(title != null ? title : "Memproses...");
+                progressDescTv.setText(desc != null ? desc : "");
+                if (percent < 0) {
+                    progressBar.setIndeterminate(true);
+                } else {
+                    progressBar.setIndeterminate(false);
+                    progressBar.setProgress(Math.max(0, Math.min(100, percent)));
+                }
+                progressDetailTv.setText(detail != null ? detail : "");
+            }
+        });
+    }
+
+    private void hideProgress() {
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                if (progressOverlay != null) progressOverlay.setVisibility(View.GONE);
+            }
+        });
     }
 
     private void showToast(final String msg, final int duration) {
@@ -315,26 +388,6 @@ public class FridaCatalogActivity extends Activity {
         titleCol.addView(hSub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        Button vmBtn = new Button(this);
-        vmBtn.setText("+ Add");
-        vmBtn.setTextColor(Color.WHITE);
-        vmBtn.setTextSize(11);
-        vmBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 8));
-        vmBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                try {
-                    Intent i = new Intent();
-                    i.setClassName(FridaCatalogActivity.this, "top.niunaijun.blackboxa.view.main.MainActivity");
-                    startActivity(i);
-                } catch (Exception ex) {
-                    showToast("Gagal buka VM: " + ex.getMessage(), Toast.LENGTH_SHORT);
-                }
-            }
-        });
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, dp(36));
-        vlp.rightMargin = dp(6);
-        header.addView(vmBtn, vlp);
-
         final Button gmsBtn = new Button(this);
         boolean gmsReady = isPkgInstalledInVm("com.google.android.gms");
         gmsBtn.setText(gmsReady ? "GMS ✓" : "GMS");
@@ -345,10 +398,11 @@ public class FridaCatalogActivity extends Activity {
             @Override public void onClick(View v) {
                 gmsBtn.setEnabled(false);
                 gmsBtn.setText("GMS...");
-                showToast("Menginstall microG (GMS) ke VM...", Toast.LENGTH_SHORT);
+                showProgress("Menyiapkan Google Services", "Memeriksa komponen microG...", -1, "");
                 new Thread(new Runnable() {
                     @Override public void run() {
                         final boolean ok = ensureMicroGInstalledSync();
+                        hideProgress();
                         mainHandler.post(new Runnable() {
                             @Override public void run() {
                                 gmsBtn.setEnabled(true);
@@ -496,7 +550,11 @@ public class FridaCatalogActivity extends Activity {
         }
     }
 
-    private boolean downloadBinaryTo(String urlStr, File out) {
+    private String formatMb(long bytes) {
+        return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private boolean downloadBinaryTo(String urlStr, File out, String title, String desc) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
@@ -504,13 +562,32 @@ public class FridaCatalogActivity extends Activity {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return false;
+            long total = conn.getContentLength();
             File tmp = new File(out.getAbsolutePath() + ".tmp");
+            long downloaded = 0;
+            long lastUi = 0;
             try (InputStream is = conn.getInputStream();
                  FileOutputStream fos = new FileOutputStream(tmp, false)) {
                 byte[] buf = new byte[16384];
                 int n;
-                while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                while ((n = is.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    downloaded += n;
+                    long now = System.currentTimeMillis();
+                    if (now - lastUi >= 150) {
+                        lastUi = now;
+                        if (total > 0) {
+                            int pct = (int) ((downloaded * 100L) / total);
+                            showProgress(title, desc, pct, formatMb(downloaded) + " / " + formatMb(total) + " (" + pct + "%)");
+                        } else {
+                            showProgress(title, desc, -1, formatMb(downloaded) + " terunduh...");
+                        }
+                    }
+                }
                 fos.flush();
+            }
+            if (total > 0) {
+                showProgress(title, desc, 100, formatMb(downloaded) + " / " + formatMb(total) + " (100%)");
             }
             if (out.exists()) out.delete();
             return tmp.renameTo(out);
@@ -533,9 +610,10 @@ public class FridaCatalogActivity extends Activity {
         };
         File cacheDir = new File(getFilesDir(), "microg");
         if (!cacheDir.exists()) cacheDir.mkdirs();
-        for (String[] item : apks) {
-            String name = item[0];
-            String url = item[1];
+        for (int i = 0; i < apks.length; i++) {
+            String name = apks[i][0];
+            String url = apks[i][1];
+            String stepLabel = "(" + (i + 1) + "/" + apks.length + ")";
             File out = new File(cacheDir, name);
             if (!out.exists() || out.length() == 0) {
                 boolean copiedFromAsset = false;
@@ -549,10 +627,12 @@ public class FridaCatalogActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
                 if (!copiedFromAsset) {
-                    downloadBinaryTo(url, out);
+                    showProgress("Menyiapkan Google Services (microG)", "Mengunduh " + name + " " + stepLabel + "...", 0, "Menghubungkan ke server...");
+                    downloadBinaryTo(url, out, "Menyiapkan Google Services (microG)", "Mengunduh " + name + " " + stepLabel + "...");
                 }
             }
             if (out.exists() && out.length() > 0) {
+                showProgress("Menyiapkan Google Services (microG)", "Menginstall " + name + " ke VM " + stepLabel + "...", -1, "Memasang komponen ke ruang virtual...");
                 try {
                     InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
                     if (res != null && res.success) anyInstalled = true;
@@ -561,6 +641,7 @@ public class FridaCatalogActivity extends Activity {
             }
         }
         if (!isPkgInstalledInVm("com.google.android.gms")) {
+            showProgress("Menyiapkan Google Services (microG)", "Mengaktifkan GMS bawaan VM...", -1, "Sinkronisasi layanan Google...");
             try {
                 InstallResult gmsRes = BlackBoxCore.get().installGms(0);
                 if (gmsRes != null && gmsRes.success) anyInstalled = true;
@@ -588,8 +669,8 @@ public class FridaCatalogActivity extends Activity {
             return;
         }
         btn.setEnabled(false);
-        btn.setText(!gmsReady ? "Menyiapkan microG & VM..." : "Menyiapkan VM (otomatis)...");
-        showToast(!gmsReady ? "Menyiapkan microG & " + pkg + " ke VM..." : "Menginstall " + pkg + " ke VM otomatis...", Toast.LENGTH_SHORT);
+        btn.setText("Menyiapkan VM...");
+        showProgress("Menyiapkan Game di VM", "Memeriksa layanan & paket game...", -1, pkg);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -600,6 +681,7 @@ public class FridaCatalogActivity extends Activity {
                 String err = null;
                 boolean installed = isPkgInstalledInVm(pkg);
                 if (!installed) {
+                    showProgress("Menyiapkan Game di VM", "Menginstall " + pkg + " ke VM otomatis...", -1, "Menyalin APK dari HP ke ruang virtual...");
                     try {
                         res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
                         installed = (res != null && res.success);
@@ -607,6 +689,7 @@ public class FridaCatalogActivity extends Activity {
                         err = t.getMessage();
                     }
                 }
+                hideProgress();
                 final boolean finalOk = installed;
                 final InstallResult finalRes = res;
                 final String finalErr = err;
@@ -634,25 +717,42 @@ public class FridaCatalogActivity extends Activity {
             showToast("URL unduhan tidak tersedia (mode lokal)", Toast.LENGTH_SHORT);
             return;
         }
-        showToast("Mengunduh " + e.fileName + "...", Toast.LENGTH_SHORT);
+        showProgress("Mengunduh Mod", "Mengunduh script " + e.fileName + "...", 0, "Menghubungkan...");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    String content = httpGet(e.downloadUrl);
                     File dst = getModCacheFile(e.fileName);
-                    try (FileOutputStream fos = new FileOutputStream(dst, false)) {
-                        fos.write(content.getBytes(StandardCharsets.UTF_8));
-                        fos.flush();
+                    boolean ok = downloadBinaryTo(e.downloadUrl, dst, "Mengunduh Mod", "Mengunduh " + e.fileName + "...");
+                    if (!ok) {
+                        String content = httpGet(e.downloadUrl);
+                        try (FileOutputStream fos = new FileOutputStream(dst, false)) {
+                            fos.write(content.getBytes(StandardCharsets.UTF_8));
+                            fos.flush();
+                        }
                     }
+                    if (!e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg)) {
+                        if (!isPkgInstalledInVm("com.google.android.gms")) {
+                            ensureMicroGInstalledSync();
+                        }
+                        if (!isPkgInstalledInVm(e.pkg)) {
+                            showProgress("Auto-Install VM", "Memasukkan " + e.title + " ke VM...", -1, "Otomatis menambahkan game dari HP ke VM...");
+                            try {
+                                BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    hideProgress();
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            showToast("Berhasil diunduh!", Toast.LENGTH_SHORT);
+                            showToast("Mod terunduh & siap di VM!", Toast.LENGTH_SHORT);
                             if (onDone != null) onDone.run();
                         }
                     });
                 } catch (final Exception ex) {
+                    hideProgress();
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
