@@ -192,6 +192,8 @@ constexpr int MAX_HOOKS = 32;
 HookState g_Hooks[MAX_HOOKS];
 std::atomic<int> g_EspHookSlot{-1};
 std::atomic<bool> g_AimAssistEnabled{false};
+std::atomic<bool> g_ShowTeammate{false};
+std::atomic<bool> g_AimSkipKnocked{true};
 std::atomic<float> g_AimSmooth{1.0f};
 std::atomic<bool> g_HasAimTarget{false};
 std::atomic<float> g_BestAimYaw{0.0f};
@@ -829,6 +831,266 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     QueueBridgeLines(batch);
 }
 
+void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
+    if (!base) return;
+    static bool threadAttached = false;
+    if (!threadAttached) {
+        typedef void* (*DomainGetFn)();
+        typedef void* (*ThreadAttachFn)(void*);
+        auto domainGet = (DomainGetFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_domain_get");
+        auto threadAttach = (ThreadAttachFn)ResolveIl2CppExport(base, il2cppHandle, "il2cpp_thread_attach");
+        if (domainGet && threadAttach) {
+            void* dom = domainGet();
+            if (dom) {
+                threadAttach(dom);
+                threadAttached = true;
+            }
+        }
+    }
+
+    struct Quat { float x, y, z, w; };
+    typedef void* (*GetPtrFn)();
+    typedef void* (*GetPtr1Fn)(void*);
+    typedef void (*W2SFn)(void*, const Vec3*, int, Vec3*);
+    typedef int (*GetInt1Fn)(void*);
+    typedef int (*GetInt2Fn)(void*, int);
+    typedef void (*GetPosFn)(void*, Vec3*);
+    typedef void (*LookRotFn)(const Vec3*, const Vec3*, Quat*);
+
+    auto currentMatchFn = (GetPtrFn)(base + 0x75EBD88);
+    auto getMainCam = (GetPtrFn)(base + 0xA0C9ACC);
+    auto w2s = (W2SFn)(base + 0xA0C9490);
+    auto getCamW = (GetInt1Fn)(base + 0xA0C8F54);
+    auto getCamH = (GetInt1Fn)(base + 0xA0C8F90);
+    auto getTr = (GetPtr1Fn)(base + 0xA1116F8);
+    auto getPos = (GetPosFn)(base + 0xA11FC4C);
+    auto lookRotation = (LookRotFn)(base + 0xA107704);
+    auto isLocalPlayer = (GetInt1Fn)(base + 0x6FE2244);
+    auto isLocalTeammate = (GetInt2Fn)(base + 0x7032608);
+    auto getCurHp = (GetInt1Fn)(base + 0x707E2E4);
+    auto getMaxHp = (GetInt1Fn)(base + 0x6FF81B8);
+    auto getHeadTf = (GetPtr1Fn)(base + 0x7099FBC);
+
+    auto validPtr = [](void* p) -> bool {
+        uintptr_t v = (uintptr_t)p;
+        return v > 0x10000ULL && v < 0x0000FFFFFFFFFFFFULL;
+    };
+
+    void* cam = getMainCam();
+    if (!validPtr(cam)) {
+        BridgeSendLine("HUD:FFMax | Lobby...\nFOV:0\nESP:[]");
+        return;
+    }
+    void* match = currentMatchFn();
+    if (!validPtr(match)) {
+        BridgeSendLine("HUD:FFMax | Lobby...\nFOV:0\nESP:[]");
+        return;
+    }
+    int cw = getCamW(cam);
+    int ch = getCamH(cam);
+    if (cw <= 0 || ch <= 0) return;
+
+    void* camTr = getTr(cam);
+    Vec3 camPos{0, 0, 0};
+    bool hasCamPos = false;
+    if (validPtr(camTr)) {
+        getPos(camTr, &camPos);
+        hasCamPos = true;
+    }
+
+    void* localPlayer = *(void**)((uintptr_t)match + 0xD8);
+    Vec3 localPos{0, 0, 0};
+    bool hasLocalPos = false;
+    if (validPtr(localPlayer)) {
+        void* lTr = getTr(localPlayer);
+        if (validPtr(lTr)) {
+            getPos(lTr, &localPos);
+            hasLocalPos = true;
+        }
+    }
+
+    std::vector<void*> players;
+    auto readPlayerList = [&](uintptr_t listOff) {
+        void* listPtr = *(void**)((uintptr_t)match + listOff);
+        if (!validPtr(listPtr)) return;
+        void* items = *(void**)((uintptr_t)listPtr + 0x10);
+        int32_t size = *(int32_t*)((uintptr_t)listPtr + 0x18);
+        if (!validPtr(items) || size <= 0) return;
+        if (size > 64) size = 64;
+        for (int32_t i = 0; i < size; ++i) {
+            void* obj = *(void**)((uintptr_t)items + 0x20 + (size_t)i * sizeof(void*));
+            if (validPtr(obj)) players.push_back(obj);
+        }
+    };
+    readPlayerList(0x158);
+    if (players.empty()) readPlayerList(0x160);
+
+    if (!hasLocalPos) {
+        for (void* p : players) {
+            if (isLocalPlayer(p) != 0) {
+                localPlayer = p;
+                void* lTr = getTr(p);
+                if (validPtr(lTr)) {
+                    getPos(lTr, &localPos);
+                    hasLocalPos = true;
+                }
+                break;
+            }
+        }
+    }
+
+    bool espOn = g_EspEnabled.load(std::memory_order_relaxed);
+    bool showMate = g_ShowTeammate.load(std::memory_order_relaxed);
+    bool aimOn = g_AimAssistEnabled.load(std::memory_order_relaxed);
+    bool skipKnocked = g_AimSkipKnocked.load(std::memory_order_relaxed);
+    float fovNorm = g_FovRadius.load(std::memory_order_relaxed);
+    float fovPx = (fovNorm > 0.0f ? fovNorm : 0.22f) * (float)ch;
+
+    float bestWorldDist = 999999.0f;
+    bool hasBestAim = false;
+    Vec3 bestAimPos{0, 0, 0};
+
+    std::string json = "[";
+    bool first = true;
+    int enemyCount = 0;
+
+    for (void* p : players) {
+        if (isLocalPlayer(p) != 0) continue;
+        int hp = getCurHp(p);
+        if (hp <= 0) continue;
+
+        bool knocked = (*(uint8_t*)((uintptr_t)p + 0x1270) != 0) ||
+                       (*(uint8_t*)((uintptr_t)p + 0x1271) != 0) ||
+                       (*(uint8_t*)((uintptr_t)p + 0xB0) != 0);
+        bool isMate = isLocalTeammate(p, 0) != 0;
+        if (isMate && !showMate) continue;
+
+        void* tr = getTr(p);
+        if (!validPtr(tr)) continue;
+        Vec3 pos{};
+        getPos(tr, &pos);
+
+        float dist = -1.0f;
+        if (hasLocalPos) {
+            float dx = pos.x - localPos.x;
+            float dy = pos.y - localPos.y;
+            float dz = pos.z - localPos.z;
+            dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        }
+
+        Vec3 headWorld{pos.x, pos.y + 1.55f, pos.z};
+        void* headTf = getHeadTf(p);
+        if (validPtr(headTf)) {
+            getPos(headTf, &headWorld);
+        }
+
+        if (!isMate && !(skipKnocked && knocked) && aimOn && hasCamPos && (dist < 0.0f || dist <= 200.0f)) {
+            Vec3 aimWorld{headWorld.x, headWorld.y - 0.25f, headWorld.z};
+            Vec3 aimScr{};
+            w2s(cam, &aimWorld, 2, &aimScr);
+            if (aimScr.z > 0.1f) {
+                float sx = aimScr.x;
+                float sy = (float)ch - aimScr.y;
+                float sd = sqrtf((sx - (float)cw * 0.5f) * (sx - (float)cw * 0.5f) +
+                                 (sy - (float)ch * 0.5f) * (sy - (float)ch * 0.5f));
+                if (sd <= fovPx) {
+                    float wDist = dist >= 0.0f ? dist : 9999.0f;
+                    if (wDist < bestWorldDist) {
+                        bestWorldDist = wDist;
+                        bestAimPos = aimWorld;
+                        hasBestAim = true;
+                    }
+                }
+            }
+        }
+
+        if (!espOn || (dist >= 0.0f && dist > 350.0f)) continue;
+        if (!isMate) enemyCount++;
+
+        Vec3 feet{}, head{};
+        Vec3 headTop{headWorld.x, headWorld.y + 0.20f, headWorld.z};
+        w2s(cam, &pos, 2, &feet);
+        w2s(cam, &headTop, 2, &head);
+        if (feet.z <= 0.1f || head.z <= 0.1f) continue;
+
+        float fy = (float)ch - feet.y;
+        float hy = (float)ch - head.y;
+        float boxH = fabsf(fy - hy);
+        if (boxH < 22.0f) boxH = 22.0f;
+        float boxW = boxH * 0.52f;
+        float cx = (feet.x + head.x) * 0.5f / (float)cw;
+        float cy = (fy + hy) * 0.5f / (float)ch;
+        float nw = boxW / (float)cw;
+        float nh = boxH / (float)ch;
+
+        int maxHp = getMaxHp(p);
+        const char* tag = isMate ? "Team" : (knocked ? "Knock" : "Enemy");
+        const char* col = isMate ? "#22C55E" : (knocked ? "#FACC15" : "#EF4444");
+        char item[256];
+        if (maxHp > 0 && dist >= 0.0f) {
+            snprintf(item, sizeof(item),
+                     "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"label\":\"%s %d/%d [%dm]\",\"color\":\"%s\"}",
+                     first ? "" : ",", cx, cy, nw, nh, tag, hp, maxHp, (int)dist, col);
+        } else {
+            snprintf(item, sizeof(item),
+                     "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"label\":\"%s [%dm]\",\"color\":\"%s\"}",
+                     first ? "" : ",", cx, cy, nw, nh, tag, dist >= 0.0f ? (int)dist : 0, col);
+        }
+        json += item;
+        first = false;
+    }
+
+    if (aimOn && hasBestAim && validPtr(localPlayer) && hasCamPos) {
+        float dx = bestAimPos.x - camPos.x;
+        float dy = bestAimPos.y - camPos.y;
+        float dz = bestAimPos.z - camPos.z;
+        float len = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (len > 0.1f) {
+            Vec3 fwd{dx / len, dy / len, dz / len};
+            Vec3 up{0.0f, 1.0f, 0.0f};
+            Quat tq{};
+            lookRotation(&fwd, &up, &tq);
+            float* qPtr = (float*)((uintptr_t)localPlayer + 0x1AA4);
+            float qcx = qPtr[0], qcy = qPtr[1], qcz = qPtr[2], qcw = qPtr[3];
+            float dot = qcx * tq.x + qcy * tq.y + qcz * tq.z + qcw * tq.w;
+            float sign = dot < 0.0f ? -1.0f : 1.0f;
+            float sm = g_AimSmooth.load(std::memory_order_relaxed);
+            if (sm < 0.05f) sm = 0.05f;
+            if (sm > 1.0f) sm = 1.0f;
+            float rx = qcx + (tq.x * sign - qcx) * sm;
+            float ry = qcy + (tq.y * sign - qcy) * sm;
+            float rz = qcz + (tq.z * sign - qcz) * sm;
+            float rw = qcw + (tq.w * sign - qcw) * sm;
+            float qLen = sqrtf(rx * rx + ry * ry + rz * rz + rw * rw);
+            if (qLen > 0.0001f) {
+                qPtr[0] = rx / qLen;
+                qPtr[1] = ry / qLen;
+                qPtr[2] = rz / qLen;
+                qPtr[3] = rw / qLen;
+            }
+        }
+    }
+
+    json += "]";
+    static int ffTick = 0;
+    static float lastFov = -1.0f;
+    ffTick++;
+    std::string pkt;
+    float sendFov = aimOn ? fovNorm : 0.0f;
+    if (fabsf(sendFov - lastFov) > 0.001f || (ffTick % 30 == 0)) {
+        lastFov = sendFov;
+        char fbuf[48];
+        snprintf(fbuf, sizeof(fbuf), "FOV:%.3f\n", sendFov);
+        pkt += fbuf;
+    }
+    char hbuf[128];
+    snprintf(hbuf, sizeof(hbuf), "HUD:FFMax | P:%zu Enemy:%d | Aim:%s\n",
+             players.size(), enemyCount, aimOn ? "ON" : "OFF");
+    pkt += hbuf;
+    pkt += "ESP:" + json;
+    BridgeSendLine(pkt);
+}
+
 pthread_mutex_t g_QueueMutex = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t g_QueueCond = PTHREAD_COND_INITIALIZER;
 std::vector<std::string> g_SendQueue;
@@ -888,6 +1150,7 @@ void* ModWorkerThread(void*) {
     WriteDebugLog(initMsg);
 
     bool hasLastIsleEsp = false;
+    bool hasFfmaxEsp = false;
     time_t lastMtime = 0;
     int reconnectTicks = 0;
     EnsureBridgeConnected();
@@ -908,13 +1171,23 @@ void* ModWorkerThread(void*) {
                 ApplyRules(rules);
                 bool espFlag = false;
                 bool aimFlag = false;
+                bool mateFlag = false;
+                bool skipKnockFlag = true;
                 float fovVal = 0.0f;
                 float smoothVal = 1.0f;
                 hasLastIsleEsp = false;
+                hasFfmaxEsp = false;
                 for (const auto& r : rules) {
                     if (r.type == "esp_lastisle") {
                         hasLastIsleEsp = true;
                         espFlag = r.enabled;
+                    } else if (r.type == "esp_ffmax") {
+                        hasFfmaxEsp = true;
+                        espFlag = r.enabled;
+                    } else if (r.type == "esp_teammate") {
+                        mateFlag = r.enabled;
+                    } else if (r.type == "aim_skip_knocked") {
+                        skipKnockFlag = r.enabled;
                     } else if (r.type == "esp_fov") {
                         fovVal = r.enabled ? (float)r.value : 0.0f;
                     } else if (r.type == "aim_assist") {
@@ -928,16 +1201,24 @@ void* ModWorkerThread(void*) {
                     g_EspHookSlot.store(msIt->second, std::memory_order_relaxed);
                 }
                 g_EspEnabled.store(espFlag);
+                g_ShowTeammate.store(mateFlag);
+                g_AimSkipKnocked.store(skipKnockFlag);
                 g_FovRadius.store(fovVal);
                 g_AimAssistEnabled.store(aimFlag);
                 g_AimSmooth.store(smoothVal);
 
                 char cfgHud[192];
-                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d aim=%d fov=%.2f slot=%d",
-                         rules.size(), g_NextHookIdx, (int)espFlag, (int)aimFlag, fovVal, g_EspHookSlot.load());
+                snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d ff=%d aim=%d fov=%.2f",
+                         rules.size(), g_NextHookIdx, (int)espFlag, (int)hasFfmaxEsp, (int)aimFlag, fovVal);
                 WriteDebugLog(cfgHud);
                 BridgeSendLine(cfgHud);
             }
+        }
+
+        if (hasFfmaxEsp && (g_EspEnabled.load(std::memory_order_relaxed) || g_AimAssistEnabled.load(std::memory_order_relaxed))) {
+            FfmaxEspTick(g_Il2CppBase, g_Il2CppHandle);
+            usleep(18000);
+            continue;
         }
 
         std::vector<std::string> pending;
