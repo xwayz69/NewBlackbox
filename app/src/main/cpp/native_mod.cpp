@@ -191,7 +191,16 @@ struct HookState {
 constexpr int MAX_HOOKS = 32;
 HookState g_Hooks[MAX_HOOKS];
 std::atomic<int> g_EspHookSlot{-1};
+typedef void (*CamUpdateInputFn)(void*, float);
+CamUpdateInputFn g_OrigCamUpdateInput = nullptr;
+std::atomic<bool> g_CamUpdateHooked{false};
 void TryRunLastIsleEspOnUnityMain();
+void HookCamUpdateInput(void* self, float frameTime) {
+    TryRunLastIsleEspOnUnityMain();
+    if (g_OrigCamUpdateInput) {
+        g_OrigCamUpdateInput(self, frameTime);
+    }
+}
 uintptr_t ResolveIl2CppMethodBySym(uintptr_t base, void* handle, const std::string& symSpec);
 
 template <int N>
@@ -358,6 +367,18 @@ void ApplyRules(const std::vector<CfgRule>& rules) {
                 g_Hooks[idx].intVal.store((intptr_t)r.value, std::memory_order_relaxed);
                 g_Hooks[idx].floatVal.store((float)r.value, std::memory_order_relaxed);
                 g_Hooks[idx].enabled.store(r.enabled, std::memory_order_relaxed);
+            }
+        } else if (r.type == "esp_lastisle") {
+            if (!g_CamUpdateHooked.load(std::memory_order_relaxed)) {
+#ifdef __aarch64__
+                uintptr_t camUpdateAddr = base + 0x1EBC254;
+                if (!endAddr || camUpdateAddr < endAddr) {
+                    A64HookFunction((void*)camUpdateAddr, (void*)HookCamUpdateInput, (void**)&g_OrigCamUpdateInput);
+                    g_CamUpdateHooked.store(true, std::memory_order_relaxed);
+                    g_EspHookSlot.store(100, std::memory_order_relaxed);
+                    LOGI("A64Hook installed: esp_lastisle CameraController.UpdateInput @ 0x1EBC254");
+                }
+#endif
             }
         }
     }
@@ -662,7 +683,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
         }
     }
 
-    if (hasLocalPlayer && typeMonster && (tickCount % 2 == 0)) {
+    if (hasLocalPlayer && typeMonster) {
         void* arr = findObjs(typeMonster);
         if (arr) {
             uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
@@ -680,7 +701,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
         }
     }
 
-    if (hasLocalPlayer && typeCollect && (tickCount % 3 == 0)) {
+    if (hasLocalPlayer && typeCollect) {
         void* arr = findObjs(typeCollect);
         if (arr) {
             uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
