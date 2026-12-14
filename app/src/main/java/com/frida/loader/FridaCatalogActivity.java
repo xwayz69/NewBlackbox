@@ -2,8 +2,10 @@ package com.frida.loader;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -11,13 +13,20 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -34,10 +43,14 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,6 +62,9 @@ public class FridaCatalogActivity extends Activity {
     private static final String CATALOG_URL =
             "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/catalog.json";
     private static final String FRDJS_DIR = "/storage/emulated/0/Documents/frdjs";
+    private static final String PREFS_NAME = "frida_catalog_prefs";
+    private static final String KEY_FAVORITES = "favorite_files";
+    private static final String KEY_AUTO_REFRESH = "auto_refresh";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<ScriptEntry> catalogEntries = new ArrayList<>();
@@ -59,6 +75,10 @@ public class FridaCatalogActivity extends Activity {
     private TextView progressDescTv;
     private ProgressBar progressBar;
     private TextView progressDetailTv;
+    private FrameLayout drawerOverlay;
+    private Button fabRefresh;
+    private boolean searchOpen = false;
+    private String searchQuery = "";
     private final Runnable hideToastRunnable = new Runnable() {
         @Override public void run() {
             if (toastBanner != null) toastBanner.setVisibility(View.GONE);
@@ -84,6 +104,23 @@ public class FridaCatalogActivity extends Activity {
         rootContainer.setOrientation(LinearLayout.VERTICAL);
         rootContainer.setBackgroundColor(Color.parseColor("#0B1120"));
         outer.addView(rootContainer, new FrameLayout.LayoutParams(-1, -1));
+
+        fabRefresh = new Button(this);
+        fabRefresh.setText("↻");
+        fabRefresh.setTextColor(Color.WHITE);
+        fabRefresh.setTextSize(20);
+        fabRefresh.setBackground(cardBg(Color.parseColor("#991B1B"), Color.parseColor("#EF4444"), 16));
+        fabRefresh.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { loadCatalogAsync(); }
+        });
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(dp(52), dp(52), Gravity.BOTTOM | Gravity.END);
+        fabLp.rightMargin = dp(18);
+        fabLp.bottomMargin = dp(20);
+        outer.addView(fabRefresh, fabLp);
+
+        drawerOverlay = buildDrawerOverlay();
+        drawerOverlay.setVisibility(View.GONE);
+        outer.addView(drawerOverlay, new FrameLayout.LayoutParams(-1, -1));
 
         progressOverlay = new FrameLayout(this);
         progressOverlay.setBackgroundColor(Color.parseColor("#B3000000"));
@@ -139,7 +176,12 @@ public class FridaCatalogActivity extends Activity {
         outer.addView(toastBanner, tlp);
 
         setContentView(outer);
-        loadCatalogAsync();
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (prefs.getBoolean(KEY_AUTO_REFRESH, true)) {
+            loadCatalogAsync();
+        } else {
+            showCatalog();
+        }
     }
 
     @Override
@@ -364,21 +406,410 @@ public class FridaCatalogActivity extends Activity {
         }).start();
     }
 
-    private void showCatalog() {
+    private Set<String> getFavorites() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        return new HashSet<>(prefs.getStringSet(KEY_FAVORITES, new HashSet<String>()));
+    }
+
+    private void toggleFavorite(String fileName) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        Set<String> favs = new HashSet<>(prefs.getStringSet(KEY_FAVORITES, new HashSet<String>()));
+        if (favs.contains(fileName)) favs.remove(fileName);
+        else favs.add(fileName);
+        prefs.edit().putStringSet(KEY_FAVORITES, favs).apply();
+    }
+
+    private View buildGameIconView(ScriptEntry e) {
+        int size = dp(58);
+        FrameLayout box = new FrameLayout(this);
+        box.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        Drawable appIcon = null;
+        if (e.pkg != null && !e.pkg.isEmpty()) {
+            try {
+                appIcon = getPackageManager().getApplicationIcon(e.pkg);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (appIcon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(appIcon);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackground(cardBg(Color.parseColor("#1E293B"), Color.parseColor("#334155"), 12));
+            iv.setPadding(dp(2), dp(2), dp(2), dp(2));
+            box.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        } else {
+            String initials = "MD";
+            if (e.title != null && !e.title.trim().isEmpty()) {
+                String[] parts = e.title.trim().split("\\s+");
+                if (parts.length >= 2) {
+                    initials = ("" + parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase(Locale.US);
+                } else {
+                    initials = e.title.trim().substring(0, Math.min(2, e.title.trim().length())).toUpperCase(Locale.US);
+                }
+            }
+            TextView tv = new TextView(this);
+            tv.setText(initials);
+            tv.setTextColor(Color.WHITE);
+            tv.setTextSize(18);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setGravity(Gravity.CENTER);
+            int[] palette = new int[] {
+                    Color.parseColor("#7F1D1D"),
+                    Color.parseColor("#1E3A8A"),
+                    Color.parseColor("#0F766E"),
+                    Color.parseColor("#581C87")
+            };
+            int idx = Math.abs((e.title != null ? e.title.hashCode() : 0)) % palette.length;
+            tv.setBackground(cardBg(palette[idx], Color.parseColor("#475569"), 12));
+            box.addView(tv, new FrameLayout.LayoutParams(-1, -1));
+        }
+        return box;
+    }
+
+    private FrameLayout buildDrawerOverlay() {
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setBackgroundColor(Color.parseColor("#99000000"));
+        wrap.setClickable(true);
+        wrap.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { closeDrawer(); }
+        });
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(Color.parseColor("#14151B"));
+        panel.setClickable(true);
+
+        LinearLayout dHeader = new LinearLayout(this);
+        dHeader.setOrientation(LinearLayout.VERTICAL);
+        dHeader.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable hdrGrad = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] { Color.parseColor("#450A0A"), Color.parseColor("#1E1622") }
+        );
+        dHeader.setBackground(hdrGrad);
+        dHeader.setPadding(dp(18), dp(28), dp(18), dp(20));
+
+        ImageView logo = new ImageView(this);
+        try {
+            logo.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName()));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        llp.bottomMargin = dp(10);
+        dHeader.addView(logo, llp);
+
+        TextView dTitle = new TextView(this);
+        dTitle.setText("Frida-Injektor");
+        dTitle.setTextColor(Color.WHITE);
+        dTitle.setTextSize(18);
+        dTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        dHeader.addView(dTitle);
+
+        TextView dSub = new TextView(this);
+        dSub.setText("Non-Root VM • ARM64 & ARMv7");
+        dSub.setTextColor(Color.parseColor("#CBD5E1"));
+        dSub.setTextSize(11);
+        dSub.setPadding(0, dp(3), 0, 0);
+        dHeader.addView(dSub);
+        panel.addView(dHeader);
+
+        LinearLayout menuBody = new LinearLayout(this);
+        menuBody.setOrientation(LinearLayout.VERTICAL);
+        menuBody.setPadding(dp(12), dp(12), dp(12), dp(16));
+
+        menuBody.addView(drawerItem("⊞  Katalog", true, new Runnable() {
+            @Override public void run() { closeDrawer(); showCatalog(); }
+        }));
+        boolean gmsOk = isPkgInstalledInVm("com.google.android.gms");
+        menuBody.addView(drawerItem(gmsOk ? "✓  Google Services (microG Aktif)" : "⚙  Install Google Services (microG)", false, new Runnable() {
+            @Override public void run() {
+                closeDrawer();
+                showProgress("Menyiapkan Google Services", "Memeriksa komponen microG...", -1, "");
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final boolean ok = ensureMicroGInstalledSync();
+                        hideProgress();
+                        mainHandler.post(new Runnable() {
+                            @Override public void run() {
+                                showToast(ok ? "microG (Google Services) aktif di VM!" : "Gagal install microG", Toast.LENGTH_LONG);
+                                showCatalog();
+                            }
+                        });
+                    }
+                }).start();
+            }
+        }));
+        menuBody.addView(drawerItem("◫  Virtual Sandbox (BlackBox)", false, new Runnable() {
+            @Override public void run() {
+                closeDrawer();
+                try {
+                    Intent i = new Intent();
+                    i.setClassName(FridaCatalogActivity.this, "top.niunaijun.blackboxa.view.main.MainActivity");
+                    startActivity(i);
+                } catch (Exception ex) {
+                    showToast("Gagal buka VM: " + ex.getMessage(), Toast.LENGTH_SHORT);
+                }
+            }
+        }));
+
+        View div = new View(this);
+        div.setBackgroundColor(Color.parseColor("#27272A"));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, dp(1));
+        dlp.topMargin = dp(8);
+        dlp.bottomMargin = dp(8);
+        menuBody.addView(div, dlp);
+
+        TextView secLabel = new TextView(this);
+        secLabel.setText("Peralatan");
+        secLabel.setTextColor(Color.parseColor("#94A3B8"));
+        secLabel.setTextSize(11);
+        secLabel.setPadding(dp(12), dp(4), dp(12), dp(6));
+        menuBody.addView(secLabel);
+
+        menuBody.addView(drawerItem("⚙  Pengaturan", false, new Runnable() {
+            @Override public void run() { closeDrawer(); showSettings(); }
+        }));
+        menuBody.addView(drawerItem("ℹ  Tentang", false, new Runnable() {
+            @Override public void run() {
+                closeDrawer();
+                showToast("Frida-Injektor • BlackBox Non-Root Loader", Toast.LENGTH_LONG);
+            }
+        }));
+
+        panel.addView(menuBody);
+        wrap.addView(panel, new FrameLayout.LayoutParams(dp(280), -1, Gravity.START));
+        return wrap;
+    }
+
+    private TextView drawerItem(String label, boolean selected, final Runnable action) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(selected ? Color.WHITE : Color.parseColor("#CBD5E1"));
+        tv.setTextSize(14);
+        tv.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        tv.setPadding(dp(14), dp(12), dp(14), dp(12));
+        if (selected) {
+            tv.setBackground(cardBg(Color.parseColor("#5C1D24"), 0, 24));
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(4);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { if (action != null) action.run(); }
+        });
+        return tv;
+    }
+
+    private void openDrawer() {
+        if (drawerOverlay != null) drawerOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void closeDrawer() {
+        if (drawerOverlay != null) drawerOverlay.setVisibility(View.GONE);
+    }
+
+    private void showSettings() {
+        if (fabRefresh != null) fabRefresh.setVisibility(View.GONE);
         rootContainer.removeAllViews();
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(Color.parseColor("#111827"));
-        header.setPadding(dp(14), dp(12), dp(14), dp(12));
+        header.setPadding(dp(12), dp(10), dp(12), dp(10));
+
+        Button backBtn = new Button(this);
+        backBtn.setText("←");
+        backBtn.setTextColor(Color.WHITE);
+        backBtn.setTextSize(18);
+        backBtn.setBackgroundColor(Color.TRANSPARENT);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showCatalog(); }
+        });
+        header.addView(backBtn, new LinearLayout.LayoutParams(dp(44), dp(40)));
+
+        TextView hTitle = new TextView(this);
+        hTitle.setText("Pengaturan");
+        hTitle.setTextColor(Color.WHITE);
+        hTitle.setTextSize(18);
+        hTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(hTitle);
+        rootContainer.addView(header);
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(14), dp(14), dp(14), dp(28));
+
+        // Card 1: Overlay Permission
+        LinearLayout ovCard = settingsCard();
+        ovCard.addView(settingsTitle("Izin Overlay (Floating Menu)"));
+        ovCard.addView(settingsDesc(hasOverlayPermission()
+                ? "Status: Aktif — Menu mod siap muncul saat menjalankan game."
+                : "Status: Belum aktif — Wajib diaktifkan agar menu overlay muncul di dalam game."));
+        Button ovBtn = settingsActionBtn("Buka Pengaturan Izin Overlay", "#EF4444");
+        ovBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        ovCard.addView(ovBtn);
+        body.addView(ovCard, settingsCardLp());
+
+        // Card 2: Google Services (microG)
+        LinearLayout gmsCard = settingsCard();
+        gmsCard.addView(settingsTitle("Google Services (microG)"));
+        boolean gmsOk = isPkgInstalledInVm("com.google.android.gms");
+        gmsCard.addView(settingsDesc(gmsOk
+                ? "Status: Terpasang di VM — Game yang membutuhkan Google Play Services siap berjalan."
+                : "Status: Belum terpasang — Tekan tombol di bawah untuk mengunduh & memasang microG ke VM."));
+        Button gmsInstallBtn = settingsActionBtn(gmsOk ? "Perbarui / Install Ulang microG" : "Install microG ke VM", "#38BDF8");
+        gmsInstallBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showProgress("Menyiapkan Google Services", "Memeriksa komponen microG...", -1, "");
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final boolean ok = ensureMicroGInstalledSync();
+                        hideProgress();
+                        showToast(ok ? "microG aktif di VM!" : "Gagal memasang microG", Toast.LENGTH_LONG);
+                        mainHandler.post(new Runnable() {
+                            @Override public void run() { showSettings(); }
+                        });
+                    }
+                }).start();
+            }
+        });
+        gmsCard.addView(gmsInstallBtn);
+        body.addView(gmsCard, settingsCardLp());
+
+        // Card 3: Tembolok aplikasi
+        LinearLayout cacheCard = settingsCard();
+        cacheCard.addView(settingsTitle("Tembolok Aplikasi"));
+        cacheCard.addView(settingsDesc("Menghapus script mod (.js) dan cache APK microG yang diunduh aplikasi ini. Tidak menghapus game kloning atau data sandbox VM."));
+        Button clearBtn = settingsActionBtn("Hapus Cache Aplikasi", "#EF4444");
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                FridaLoaderHook.clearActiveScript();
+                deleteDirFiles(new File(getFilesDir(), "mods"));
+                deleteDirFiles(new File(getFilesDir(), "microg"));
+                showToast("Cache mod & microG berhasil dibersihkan", Toast.LENGTH_SHORT);
+            }
+        });
+        cacheCard.addView(clearBtn);
+        body.addView(cacheCard, settingsCardLp());
+
+        // Card 4: Perpustakaan Mod
+        LinearLayout libCard = settingsCard();
+        libCard.addView(settingsTitle("Perpustakaan Mod"));
+        libCard.addView(settingsDesc("Perbarui daftar katalog online secara otomatis saat aplikasi dibuka."));
+        final SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView swLabel = new TextView(this);
+        swLabel.setText("Perbarui katalog otomatis saat startup");
+        swLabel.setTextColor(Color.WHITE);
+        swLabel.setTextSize(13);
+        swRow.addView(swLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(prefs.getBoolean(KEY_AUTO_REFRESH, true));
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.edit().putBoolean(KEY_AUTO_REFRESH, isChecked).apply();
+            }
+        });
+        swRow.addView(sw);
+        libCard.addView(swRow);
+        body.addView(libCard, settingsCardLp());
+
+        sv.addView(body);
+        rootContainer.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+    }
+
+    private void deleteDirFiles(File dir) {
+        if (dir == null || !dir.exists()) return;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isDirectory()) deleteDirFiles(f);
+                else f.delete();
+            }
+        }
+    }
+
+    private LinearLayout settingsCard() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(cardBg(Color.parseColor("#181920"), Color.parseColor("#5C232A"), 14));
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        return c;
+    }
+
+    private LinearLayout.LayoutParams settingsCardLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(12);
+        return lp;
+    }
+
+    private TextView settingsTitle(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(15);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(0, 0, 0, dp(4));
+        return tv;
+    }
+
+    private TextView settingsDesc(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(Color.parseColor("#94A3B8"));
+        tv.setTextSize(12);
+        tv.setPadding(0, 0, 0, dp(10));
+        return tv;
+    }
+
+    private Button settingsActionBtn(String text, String textColorHex) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.parseColor(textColorHex));
+        b.setTextSize(13);
+        b.setBackground(cardBg(Color.parseColor("#121318"), Color.parseColor("#334155"), 20));
+        b.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(42)));
+        return b;
+    }
+
+    private void showCatalog() {
+        if (fabRefresh != null) fabRefresh.setVisibility(View.VISIBLE);
+        rootContainer.removeAllViews();
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#111827"));
+        header.setPadding(dp(10), dp(10), dp(12), dp(10));
+
+        Button menuBtn = new Button(this);
+        menuBtn.setText("☰");
+        menuBtn.setTextColor(Color.WHITE);
+        menuBtn.setTextSize(18);
+        menuBtn.setBackgroundColor(Color.TRANSPARENT);
+        menuBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openDrawer(); }
+        });
+        header.addView(menuBtn, new LinearLayout.LayoutParams(dp(42), dp(40)));
 
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView hTitle = new TextView(this);
         hTitle.setText("Frida-Injektor");
         hTitle.setTextColor(Color.WHITE);
-        hTitle.setTextSize(18);
+        hTitle.setTextSize(17);
         hTitle.setTypeface(Typeface.DEFAULT_BOLD);
         TextView hSub = new TextView(this);
         hSub.setText(statusBanner);
@@ -387,6 +818,22 @@ public class FridaCatalogActivity extends Activity {
         titleCol.addView(hTitle);
         titleCol.addView(hSub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button searchToggle = new Button(this);
+        searchToggle.setText(searchOpen ? "✕" : "CARI");
+        searchToggle.setTextColor(Color.parseColor("#CBD5E1"));
+        searchToggle.setTextSize(11);
+        searchToggle.setBackground(cardBg(Color.parseColor("#1E293B"), 0, 8));
+        searchToggle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                searchOpen = !searchOpen;
+                if (!searchOpen) searchQuery = "";
+                showCatalog();
+            }
+        });
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, dp(34));
+        slp.rightMargin = dp(6);
+        header.addView(searchToggle, slp);
 
         final Button gmsBtn = new Button(this);
         boolean gmsReady = isPkgInstalledInVm("com.google.android.gms");
@@ -432,25 +879,39 @@ public class FridaCatalogActivity extends Activity {
                 return true;
             }
         });
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, dp(36));
-        glp.rightMargin = dp(6);
-        header.addView(gmsBtn, glp);
-
-        Button refreshBtn = new Button(this);
-        refreshBtn.setText("↻");
-        refreshBtn.setTextColor(Color.WHITE);
-        refreshBtn.setTextSize(14);
-        refreshBtn.setBackground(cardBg(Color.parseColor("#334155"), 0, 8));
-        refreshBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { loadCatalogAsync(); }
-        });
-        header.addView(refreshBtn, new LinearLayout.LayoutParams(dp(40), dp(36)));
+        header.addView(gmsBtn, new LinearLayout.LayoutParams(-2, dp(34)));
         rootContainer.addView(header);
+
+        if (searchOpen) {
+            LinearLayout searchWrap = new LinearLayout(this);
+            searchWrap.setBackgroundColor(Color.parseColor("#0F172A"));
+            searchWrap.setPadding(dp(12), dp(8), dp(12), dp(8));
+            final EditText et = new EditText(this);
+            et.setHint("Cari nama game atau package...");
+            et.setHintTextColor(Color.parseColor("#64748B"));
+            et.setTextColor(Color.WHITE);
+            et.setTextSize(13);
+            et.setSingleLine(true);
+            et.setText(searchQuery);
+            et.setSelection(searchQuery.length());
+            et.setBackground(cardBg(Color.parseColor("#1E293B"), Color.parseColor("#334155"), 10));
+            et.setPadding(dp(12), dp(8), dp(12), dp(8));
+            et.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) {
+                    searchQuery = s.toString().trim().toLowerCase(Locale.US);
+                    showCatalog();
+                }
+            });
+            searchWrap.addView(et, new LinearLayout.LayoutParams(-1, -2));
+            rootContainer.addView(searchWrap);
+        }
 
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(14), dp(14), dp(14), dp(24));
+        body.setPadding(dp(12), dp(12), dp(12), dp(84));
 
         if (!hasOverlayPermission()) {
             Button permBtn = new Button(this);
@@ -461,9 +922,8 @@ public class FridaCatalogActivity extends Activity {
             permBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     try {
-                        Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:" + getPackageName()));
-                        startActivity(i);
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName())));
                     } catch (Exception ignored) {
                     }
                 }
@@ -473,36 +933,80 @@ public class FridaCatalogActivity extends Activity {
             body.addView(permBtn, pblp);
         }
 
-        if (catalogEntries.isEmpty()) {
+        final Set<String> favs = getFavorites();
+        List<ScriptEntry> filtered = new ArrayList<>();
+        for (ScriptEntry e : catalogEntries) {
+            if (searchQuery.isEmpty()
+                    || (e.title != null && e.title.toLowerCase(Locale.US).contains(searchQuery))
+                    || (e.pkg != null && e.pkg.toLowerCase(Locale.US).contains(searchQuery))) {
+                filtered.add(e);
+            }
+        }
+        Collections.sort(filtered, new Comparator<ScriptEntry>() {
+            @Override public int compare(ScriptEntry a, ScriptEntry b) {
+                boolean fa = favs.contains(a.fileName);
+                boolean fb = favs.contains(b.fileName);
+                if (fa != fb) return fa ? -1 : 1;
+                return 0;
+            }
+        });
+
+        if (filtered.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("Belum ada mod di katalog online maupun lokal.\nCek koneksi internet atau isi folder /Documents/frdjs/.");
+            empty.setText(catalogEntries.isEmpty()
+                    ? "Belum ada mod di katalog online maupun lokal.\nCek koneksi internet atau isi folder /Documents/frdjs/."
+                    : "Tidak ada game yang cocok dengan pencarian.");
             empty.setTextColor(Color.parseColor("#94A3B8"));
             empty.setTextSize(13);
             empty.setPadding(dp(8), dp(20), dp(8), dp(20));
             body.addView(empty);
         }
 
-        for (final ScriptEntry e : catalogEntries) {
+        for (final ScriptEntry e : filtered) {
             LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(cardBg(Color.parseColor("#162032"), Color.parseColor("#263449"), 14));
-            card.setPadding(dp(14), dp(14), dp(14), dp(14));
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(cardBg(Color.parseColor("#161B26"), Color.parseColor("#2A3244"), 14));
+            card.setPadding(dp(12), dp(12), dp(12), dp(12));
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-            clp.bottomMargin = dp(12);
+            clp.bottomMargin = dp(10);
+
+            card.addView(buildGameIconView(e));
+
+            LinearLayout infoCol = new LinearLayout(this);
+            infoCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, -2, 1f);
+            ilp.leftMargin = dp(12);
+            ilp.rightMargin = dp(6);
 
             TextView t = new TextView(this);
-            t.setText(e.title + (e.version.isEmpty() ? "" : " • v" + e.version));
+            t.setText(e.title);
             t.setTextColor(Color.WHITE);
-            t.setTextSize(16);
+            t.setTextSize(15);
             t.setTypeface(Typeface.DEFAULT_BOLD);
-            card.addView(t);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            infoCol.addView(t);
 
             TextView sub = new TextView(this);
-            sub.setText(e.pkg.isEmpty() ? e.fileName : e.pkg);
+            sub.setText((e.pkg.isEmpty() ? e.fileName : e.pkg) + (e.version.isEmpty() ? "" : " • v" + e.version));
             sub.setTextColor(Color.parseColor("#94A3B8"));
-            sub.setTextSize(12);
-            sub.setPadding(0, dp(3), 0, dp(8));
-            card.addView(sub);
+            sub.setTextSize(11);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            sub.setPadding(0, dp(2), 0, dp(4));
+            infoCol.addView(sub);
+
+            if (!e.features.isEmpty()) {
+                TextView feat = new TextView(this);
+                feat.setText("• " + e.features.get(0));
+                feat.setTextColor(Color.parseColor("#CBD5E1"));
+                feat.setTextSize(11);
+                feat.setSingleLine(true);
+                feat.setEllipsize(TextUtils.TruncateAt.END);
+                feat.setPadding(0, 0, 0, dp(6));
+                infoCol.addView(feat);
+            }
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -514,14 +1018,29 @@ public class FridaCatalogActivity extends Activity {
 
             boolean inVm = !e.pkg.isEmpty() && isPkgInstalledInVm(e.pkg);
             boolean onHost = !e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg);
-            String vmTxt = inVm ? "Siap di VM" : (onHost ? "Terdeteksi di HP" : "Belum di HP");
+            String vmTxt = inVm ? "Aktif di VM" : (onHost ? "Terdeteksi di HP" : "Belum di HP");
             int vmBg = inVm ? Color.parseColor("#1E3A8A") : (onHost ? Color.parseColor("#134E4A") : Color.parseColor("#1E293B"));
             int vmFg = inVm ? Color.parseColor("#93C5FD") : (onHost ? Color.parseColor("#5EEAD4") : Color.parseColor("#94A3B8"));
             TextView b2 = badge(vmTxt, vmBg, vmFg);
             LinearLayout.LayoutParams b2lp = new LinearLayout.LayoutParams(-2, -2);
-            b2lp.leftMargin = dp(8);
+            b2lp.leftMargin = dp(6);
             row.addView(b2, b2lp);
-            card.addView(row);
+            infoCol.addView(row);
+            card.addView(infoCol, ilp);
+
+            final boolean isFav = favs.contains(e.fileName);
+            TextView starBtn = new TextView(this);
+            starBtn.setText(isFav ? "★" : "☆");
+            starBtn.setTextColor(Color.parseColor(isFav ? "#FBBF24" : "#64748B"));
+            starBtn.setTextSize(20);
+            starBtn.setPadding(dp(6), dp(6), dp(6), dp(6));
+            starBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    toggleFavorite(e.fileName);
+                    showCatalog();
+                }
+            });
+            card.addView(starBtn);
 
             card.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { showDetail(e); }
@@ -531,6 +1050,19 @@ public class FridaCatalogActivity extends Activity {
 
         sv.addView(body);
         rootContainer.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1f));
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (drawerOverlay != null && drawerOverlay.getVisibility() == View.VISIBLE) {
+            closeDrawer();
+            return;
+        }
+        if (fabRefresh != null && fabRefresh.getVisibility() != View.VISIBLE) {
+            showCatalog();
+            return;
+        }
+        super.onBackPressed();
     }
 
     private boolean isPkgInstalledInVm(String pkg) {
@@ -765,6 +1297,7 @@ public class FridaCatalogActivity extends Activity {
     }
 
     private void showDetail(final ScriptEntry e) {
+        if (fabRefresh != null) fabRefresh.setVisibility(View.GONE);
         rootContainer.removeAllViews();
 
         LinearLayout header = new LinearLayout(this);
