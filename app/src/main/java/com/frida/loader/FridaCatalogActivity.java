@@ -5,9 +5,12 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -65,7 +68,31 @@ public class FridaCatalogActivity extends Activity {
         rootContainer.setOrientation(LinearLayout.VERTICAL);
         rootContainer.setBackgroundColor(Color.parseColor("#0B1120"));
         setContentView(rootContainer);
+        ensureOverlayStarted();
         loadCatalogAsync();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ensureOverlayStarted();
+    }
+
+    private boolean hasOverlayPermission() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this);
+    }
+
+    private void ensureOverlayStarted() {
+        if (!hasOverlayPermission()) return;
+        try {
+            Intent intent = new Intent(this, NonRootOverlayService.class);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private File getModCacheFile(String fileName) {
@@ -244,8 +271,28 @@ public class FridaCatalogActivity extends Activity {
         titleCol.addView(hSub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
+        Button vmBtn = new Button(this);
+        vmBtn.setText("+ Add");
+        vmBtn.setTextColor(Color.WHITE);
+        vmBtn.setTextSize(11);
+        vmBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 8));
+        vmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    Intent i = new Intent();
+                    i.setClassName(FridaCatalogActivity.this, "top.niunaijun.blackboxa.view.main.MainActivity");
+                    startActivity(i);
+                } catch (Exception ex) {
+                    Toast.makeText(FridaCatalogActivity.this, "Gagal buka VM: " + ex.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, dp(36));
+        vlp.rightMargin = dp(6);
+        header.addView(vmBtn, vlp);
+
         Button gmsBtn = new Button(this);
-        gmsBtn.setText("Google/GMS");
+        gmsBtn.setText("GMS");
         gmsBtn.setTextColor(Color.WHITE);
         gmsBtn.setTextSize(11);
         gmsBtn.setBackground(cardBg(Color.parseColor("#1D4ED8"), 0, 8));
@@ -264,21 +311,42 @@ public class FridaCatalogActivity extends Activity {
         glp.rightMargin = dp(6);
         header.addView(gmsBtn, glp);
 
-        Button closeBtn = new Button(this);
-        closeBtn.setText("Tutup");
-        closeBtn.setTextColor(Color.WHITE);
-        closeBtn.setTextSize(11);
-        closeBtn.setBackground(cardBg(Color.parseColor("#334155"), 0, 8));
-        closeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { finish(); }
+        Button refreshBtn = new Button(this);
+        refreshBtn.setText("↻");
+        refreshBtn.setTextColor(Color.WHITE);
+        refreshBtn.setTextSize(14);
+        refreshBtn.setBackground(cardBg(Color.parseColor("#334155"), 0, 8));
+        refreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { loadCatalogAsync(); }
         });
-        header.addView(closeBtn, new LinearLayout.LayoutParams(-2, dp(36)));
+        header.addView(refreshBtn, new LinearLayout.LayoutParams(dp(40), dp(36)));
         rootContainer.addView(header);
 
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(14), dp(14), dp(14), dp(24));
+
+        if (!hasOverlayPermission()) {
+            Button permBtn = new Button(this);
+            permBtn.setText("Izin Overlay belum aktif — Tap untuk Aktifkan");
+            permBtn.setTextColor(Color.WHITE);
+            permBtn.setTextSize(12);
+            permBtn.setBackground(cardBg(Color.parseColor("#B91C1C"), 0, 10));
+            permBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    try {
+                        Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+            LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(-1, dp(42));
+            pblp.bottomMargin = dp(12);
+            body.addView(permBtn, pblp);
+        }
 
         if (catalogEntries.isEmpty()) {
             TextView empty = new TextView(this);
