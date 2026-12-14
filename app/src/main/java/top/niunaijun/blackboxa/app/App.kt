@@ -1,10 +1,13 @@
 package top.niunaijun.blackboxa.app
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import com.frida.loader.FridaLoaderHook
@@ -76,6 +79,9 @@ class App : Application() {
     private fun initFridaNonRootLoader() {
         try {
             BlackBoxCore.get().addAppLifecycleCallback(object : AppLifecycleCallback() {
+                private var targetPackage: String? = null
+                private var gadgetScheduled = false
+
                 override fun beforeCreateApplication(
                     packageName: String?,
                     processName: String?,
@@ -83,8 +89,19 @@ class App : Application() {
                     userId: Int
                 ) {
                     if (packageName != null && (processName == packageName || (processName != null && !processName.contains(":")))) {
-                        Log.d("FridaLoader", "Loading Frida Gadget for $packageName ($processName)")
-                        FridaLoaderHook.loadFridaGadget(packageName)
+                        targetPackage = packageName
+                    }
+                }
+
+                override fun onActivityResumed(activity: Activity) {
+                    val pkg = targetPackage
+                    if (!gadgetScheduled && pkg != null && !BlackBoxCore.get().isMainProcess) {
+                        gadgetScheduled = true
+                        Log.d("FridaLoader", "Scheduling Frida Gadget for $pkg on first resume")
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            Log.d("FridaLoader", "Loading Frida Gadget for $pkg")
+                            FridaLoaderHook.loadFridaGadget(pkg)
+                        }, 2500L)
                     }
                 }
             })
