@@ -461,15 +461,19 @@ void* ResolveElfExport(uintptr_t base, const char* name) {
         }
     }
     if (!dyn) return nullptr;
+    auto fixPtr = [base](uintptr_t val) -> uintptr_t {
+        if (!val) return 0;
+        return (val >= base) ? val : (base + val);
+    };
     const ElfW(Sym)* symtab = nullptr;
     const char* strtab = nullptr;
     const uint32_t* hash = nullptr;
     const uint32_t* gnuHash = nullptr;
     for (const ElfW(Dyn)* d = dyn; d->d_tag != DT_NULL; ++d) {
-        if (d->d_tag == DT_SYMTAB) symtab = (const ElfW(Sym)*)(base + d->d_un.d_ptr);
-        else if (d->d_tag == DT_STRTAB) strtab = (const char*)(base + d->d_un.d_ptr);
-        else if (d->d_tag == DT_HASH) hash = (const uint32_t*)(base + d->d_un.d_ptr);
-        else if (d->d_tag == DT_GNU_HASH) gnuHash = (const uint32_t*)(base + d->d_un.d_ptr);
+        if (d->d_tag == DT_SYMTAB) symtab = (const ElfW(Sym)*)fixPtr(d->d_un.d_ptr);
+        else if (d->d_tag == DT_STRTAB) strtab = (const char*)fixPtr(d->d_un.d_ptr);
+        else if (d->d_tag == DT_HASH) hash = (const uint32_t*)fixPtr(d->d_un.d_ptr);
+        else if (d->d_tag == DT_GNU_HASH) gnuHash = (const uint32_t*)fixPtr(d->d_un.d_ptr);
     }
     if (!symtab || !strtab) return nullptr;
     if (hash) {
@@ -887,6 +891,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     static uintptr_t symLookRot = 0;
     if (versionState == 0) {
         static long long lastCheckMs = 0;
+        static int checkAttempts = 0;
         struct timespec ts{};
         clock_gettime(CLOCK_MONOTONIC, &ts);
         long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
@@ -894,6 +899,7 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             return;
         }
         lastCheckMs = nowMs;
+        checkAttempts++;
 
         typedef void* (*DomainGetFn)();
         typedef void** (*DomainGetAsmsFn)(void*, size_t*);
@@ -905,34 +911,45 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
             if (dom) domainAsms(dom, &asmCount);
         }
         if (asmCount < 15) {
-            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
-            return;
+            if (checkAttempts >= 6) {
+                versionState = 1;
+                BridgeSendLine("HUD:FFMax | Direct 2.133.1...\nESP:[]");
+            } else {
+                BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
+                return;
+            }
+        } else {
+            symGetMainCam = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_main");
+            if (!symGetMainCam) {
+                if (checkAttempts >= 6) {
+                    versionState = 1;
+                    BridgeSendLine("HUD:FFMax | Direct 2.133.1...\nESP:[]");
+                } else {
+                    BridgeSendLine("HUD:FFMax | Menunggu IL2CPP (cam=0)...\nESP:[]");
+                    return;
+                }
+            } else {
+                symW2S = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::WorldToScreenPoint_Injected");
+                symGetCamW = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelWidth");
+                symGetCamH = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelHeight");
+                symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
+                symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
+                symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
+                uintptr_t expectedCam = base + 0xA0C9ACC;
+                uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
+                if (diff > 0x1000) {
+                    versionState = -1;
+                    char msg[160];
+                    snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
+                             (unsigned long)(symGetMainCam - base));
+                    WriteDebugLog(msg);
+                    BridgeSendLine(msg);
+                    return;
+                }
+                versionState = 1;
+                BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
+            }
         }
-
-        symGetMainCam = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_main");
-        if (!symGetMainCam) {
-            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP (cam=0)...\nESP:[]");
-            return;
-        }
-        symW2S = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::WorldToScreenPoint_Injected");
-        symGetCamW = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelWidth");
-        symGetCamH = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelHeight");
-        symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
-        symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
-        symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
-        uintptr_t expectedCam = base + 0xA0C9ACC;
-        uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
-        if (diff > 0x1000) {
-            versionState = -1;
-            char msg[160];
-            snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
-                     (unsigned long)(symGetMainCam - base));
-            WriteDebugLog(msg);
-            BridgeSendLine(msg);
-            return;
-        }
-        versionState = 1;
-        BridgeSendLine("HUD:FFMax | IL2CPP Siap! Menunggu Match...\nESP:[]");
     } else if (versionState < 0) {
         static int warnTick = 0;
         if ((warnTick++ % 50) == 0) {
