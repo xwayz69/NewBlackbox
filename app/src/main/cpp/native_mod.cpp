@@ -469,7 +469,9 @@ void* FindCSharpSystemType(uintptr_t base, void* il2cppHandle, const char* class
     return typeGetObj(type);
 }
 
-void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
+void QueueBridgeLines(const std::vector<std::string>& lines);
+
+void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     static void* typePlayer = nullptr;
     static void* typeMonster = nullptr;
     static void* typeCollect = nullptr;
@@ -478,7 +480,6 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
     if (!typeMonster) typeMonster = FindCSharpSystemType(base, il2cppHandle, "Monster");
     if (!typeCollect) typeCollect = FindCSharpSystemType(base, il2cppHandle, "CollectObject");
 
-    typedef void* (*GetMainCamFn)();
     typedef void (*W2SFn)(void*, const Vec3*, int, Vec3*);
     typedef int (*GetIntCamFn)(void*);
     typedef void* (*GetTrFn)(void*);
@@ -486,7 +487,6 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
     typedef void* (*FindObjsFn)(void*);
     typedef int (*IsFn)(void*);
 
-    auto getMainCam = (GetMainCamFn)(base + 0x3CC8B64);
     auto w2s = (W2SFn)(base + 0x3CC7FF0);
     auto getCamW = (GetIntCamFn)(base + 0x3CC74EC);
     auto getCamH = (GetIntCamFn)(base + 0x3CC7528);
@@ -498,16 +498,9 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
     auto monsterIsAlive = (IsFn)(base + 0x296A5D8);
     auto collectIsAlive = (IsFn)(base + 0x2940760);
 
-    void* cam = getMainCam();
     int cw = cam ? getCamW(cam) : 0;
     int ch = cam ? getCamH(cam) : 0;
-    if (!cam || cw <= 0 || ch <= 0) {
-        char dbg[160];
-        snprintf(dbg, sizeof(dbg), "HUD:DBG hooks=%d cam=%p %dx%d tp=%p tm=%p tc=%p",
-                 g_NextHookIdx, cam, cw, ch, typePlayer, typeMonster, typeCollect);
-        BridgeSendLine(dbg);
-        return;
-    }
+    if (!cam || cw <= 0 || ch <= 0) return;
 
     void* camTr = getTr(cam);
     Vec3 camPos{0, 0, 0};
@@ -515,6 +508,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
 
     std::string json = "[";
     int pCount = 0, mCount = 0, cCount = 0;
+    bool hasLocalPlayer = false;
     bool first = true;
 
     auto appendBox = [&](const Vec3& pos, float heightWorld, const char* label, const char* color) {
@@ -553,7 +547,12 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
             if (len > 64) len = 64;
             for (uint32_t i = 0; i < len; ++i) {
                 void* p = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
-                if (!p || isLocalPlayer(p) || !playerIsAlive(p)) continue;
+                if (!p) continue;
+                if (isLocalPlayer(p)) {
+                    hasLocalPlayer = true;
+                    continue;
+                }
+                if (!playerIsAlive(p)) continue;
                 void* tr = getTr(p);
                 if (!tr) continue;
                 Vec3 pos{};
@@ -564,7 +563,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
         }
     }
 
-    if (typeMonster && (tickCount % 2 == 0)) {
+    if (hasLocalPlayer && typeMonster && (tickCount % 2 == 0)) {
         void* arr = findObjs(typeMonster);
         if (arr) {
             uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
@@ -582,7 +581,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
         }
     }
 
-    if (typeCollect && (tickCount % 3 == 0)) {
+    if (hasLocalPlayer && typeCollect && (tickCount % 3 == 0)) {
         void* arr = findObjs(typeCollect);
         if (arr) {
             uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
@@ -601,16 +600,54 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
     }
 
     json += "]";
+    tickCount++;
+
+    std::vector<std::string> batch;
     char fovBuf[64];
     snprintf(fovBuf, sizeof(fovBuf), "FOV:%.3f", g_FovRadius.load());
-    BridgeSendLine(fovBuf);
-
+    batch.emplace_back(fovBuf);
     char hudBuf[160];
     snprintf(hudBuf, sizeof(hudBuf), "HUD:Hooks=%d | P:%d M:%d G:%d | %dx%d",
              g_NextHookIdx, pCount, mCount, cCount, cw, ch);
-    BridgeSendLine(hudBuf);
-    BridgeSendLine("ESP:" + json);
-    tickCount++;
+    batch.emplace_back(hudBuf);
+    batch.emplace_back("ESP:" + json);
+    QueueBridgeLines(batch);
+}
+
+pthread_mutex_t g_QueueMutex = PTHREAD_MUTEX_INITIALIZER;
+std::vector<std::string> g_SendQueue;
+
+void QueueBridgeLines(const std::vector<std::string>& lines) {
+    pthread_mutex_lock(&g_QueueMutex);
+    if (g_SendQueue.size() > 16) g_SendQueue.clear();
+    for (const auto& l : lines) g_SendQueue.push_back(l);
+    pthread_mutex_unlock(&g_QueueMutex);
+}
+
+uintptr_t g_Il2CppBase = 0;
+void* g_Il2CppHandle = nullptr;
+void* (*g_OrigGetMainCam)() = nullptr;
+bool g_CamHookInstalled = false;
+
+void* HookGetMainCam() {
+    void* cam = g_OrigGetMainCam ? g_OrigGetMainCam() : nullptr;
+    if (!cam || !g_EspEnabled.load(std::memory_order_relaxed) || !g_Il2CppBase) {
+        return cam;
+    }
+    static thread_local bool inTick = false;
+    static long long lastTickMs = 0;
+    if (inTick) return cam;
+
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+    if (nowMs - lastTickMs < 80) return cam;
+
+    inTick = true;
+    lastTickMs = nowMs;
+    LastIsleEspTick(g_Il2CppBase, g_Il2CppHandle, cam);
+    inTick = false;
+    return cam;
 }
 
 void* ModWorkerThread(void*) {
@@ -625,13 +662,8 @@ void* ModWorkerThread(void*) {
     sleep(1);
 
     char pathBuf[512] = {0};
-    void* il2cppHandle = OpenLibraryNoLoad("libil2cpp.so", pathBuf, sizeof(pathBuf));
-    uintptr_t il2cppBase = FindLibraryBase("libil2cpp.so");
-
-    char initHud[192];
-    snprintf(initHud, sizeof(initHud), "HUD:Init rules=%zu base=0x%lx h=%p",
-             rules.size(), (unsigned long)il2cppBase, il2cppHandle);
-    BridgeSendLine(initHud);
+    g_Il2CppHandle = OpenLibraryNoLoad("libil2cpp.so", pathBuf, sizeof(pathBuf));
+    g_Il2CppBase = FindLibraryBase("libil2cpp.so");
 
     bool hasLastIsleEsp = false;
     time_t lastMtime = 0;
@@ -656,18 +688,29 @@ void* ModWorkerThread(void*) {
                 g_EspEnabled.store(espFlag);
                 g_FovRadius.store(fovVal);
 
+#ifdef __aarch64__
+                if (hasLastIsleEsp && !g_CamHookInstalled && g_Il2CppBase) {
+                    A64HookFunction((void*)(g_Il2CppBase + 0x3CC8B64), (void*)HookGetMainCam, (void**)&g_OrigGetMainCam);
+                    g_CamHookInstalled = true;
+                }
+#endif
+
                 char cfgHud[192];
                 snprintf(cfgHud, sizeof(cfgHud), "HUD:Cfg rules=%zu hooks=%d esp=%d fov=%.2f base=0x%lx",
-                         rules.size(), g_NextHookIdx, (int)espFlag, fovVal, (unsigned long)il2cppBase);
+                         rules.size(), g_NextHookIdx, (int)espFlag, fovVal, (unsigned long)g_Il2CppBase);
                 BridgeSendLine(cfgHud);
             }
         }
-        if (hasLastIsleEsp && g_EspEnabled.load() && il2cppBase) {
-            LastIsleEspTick(il2cppBase, il2cppHandle);
-            usleep(80000);
-        } else {
-            usleep(350000);
+
+        std::vector<std::string> pending;
+        pthread_mutex_lock(&g_QueueMutex);
+        pending.swap(g_SendQueue);
+        pthread_mutex_unlock(&g_QueueMutex);
+        for (const auto& line : pending) {
+            BridgeSendLine(line);
         }
+
+        usleep(30000);
     }
     return nullptr;
 }
