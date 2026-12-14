@@ -1151,18 +1151,36 @@ public class FridaCatalogActivity extends Activity {
     }
 
     private boolean ensureMicroGInstalledSync() {
-        if (isPkgInstalledInVm("com.google.android.gms")) {
+        if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
             return true;
         }
-        showProgress("Menyiapkan Google Services", "Mengaktifkan GMS bawaan VM...", -1, "Menghubungkan Google Play Services HP ke VM...");
-        try {
-            InstallResult gmsRes = BlackBoxCore.get().installGms(0);
-            if (gmsRes != null && gmsRes.success) {
-                return true;
+        boolean anyInstalled = false;
+        String[][] apks = new String[][] {
+                { "GsfProxy.apk", "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" },
+                { "FakeStore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" },
+                { "GmsCore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" }
+        };
+        File cacheDir = new File(getFilesDir(), "microg");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        for (int i = 0; i < apks.length; i++) {
+            String name = apks[i][0];
+            String url = apks[i][1];
+            String stepLabel = "(" + (i + 1) + "/" + apks.length + ")";
+            File out = new File(cacheDir, name);
+            if (!out.exists() || out.length() == 0) {
+                showProgress("Menyiapkan microG (GMS)", "Mengunduh " + name + " " + stepLabel + "...", 0, "Menghubungkan ke server...");
+                downloadBinaryTo(url, out, "Menyiapkan microG (GMS)", "Mengunduh " + name + " " + stepLabel + "...");
             }
-        } catch (Throwable ignored) {
+            if (out.exists() && out.length() > 0) {
+                showProgress("Menyiapkan microG (GMS)", "Menginstall " + name + " ke VM " + stepLabel + "...", -1, "Memasang ke ruang virtual...");
+                try {
+                    InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
+                    if (res != null && res.success) anyInstalled = true;
+                } catch (Throwable ignored) {
+                }
+            }
         }
-        return isPkgInstalledInVm("com.google.android.gms");
+        return isPkgInstalledInVm("com.google.android.gms") || anyInstalled;
     }
 
     private void ensureInstalledAndLaunch(final String pkg, final Button btn, final String originalText, final boolean withMod) {
