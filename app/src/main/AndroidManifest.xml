@@ -36,13 +36,7 @@
             android:name=".view.main.WelcomeActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/WelcomeTheme">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:theme="@style/WelcomeTheme" />
         <activity android:name=".view.list.ListActivity" />
         <activity android:name=".view.fake.FakeManagerActivity" />
 
@@ -59,7 +53,12 @@
 
         <activity
             android:name="com.frida.loader.FridaCatalogActivity"
-            android:exported="false" />
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name="com.frida.loader.NonRootOverlayService"
