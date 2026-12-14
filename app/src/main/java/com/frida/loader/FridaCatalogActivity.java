@@ -496,28 +496,68 @@ public class FridaCatalogActivity extends Activity {
         }
     }
 
+    private boolean downloadBinaryTo(String urlStr, File out) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return false;
+            File tmp = new File(out.getAbsolutePath() + ".tmp");
+            try (InputStream is = conn.getInputStream();
+                 FileOutputStream fos = new FileOutputStream(tmp, false)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
+                fos.flush();
+            }
+            if (out.exists()) out.delete();
+            return tmp.renameTo(out);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private boolean ensureMicroGInstalledSync() {
         if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
             return true;
         }
         boolean anyInstalled = false;
-        String[] apks = new String[] { "GsfProxy.apk", "GmsCore.apk", "FakeStore.apk" };
-        File cacheDir = new File(getCacheDir(), "microg");
+        String[][] apks = new String[][] {
+                { "GsfProxy.apk", "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" },
+                { "GmsCore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.google.android.gms-252432036.apk" },
+                { "FakeStore.apk", "https://github.com/microg/GmsCore/releases/download/v0.3.18.252432/com.android.vending-84022636.apk" }
+        };
+        File cacheDir = new File(getFilesDir(), "microg");
         if (!cacheDir.exists()) cacheDir.mkdirs();
-        for (String name : apks) {
-            try (InputStream is = getAssets().open("microg/" + name)) {
-                File out = new File(cacheDir, name);
-                try (FileOutputStream fos = new FileOutputStream(out, false)) {
+        for (String[] item : apks) {
+            String name = item[0];
+            String url = item[1];
+            File out = new File(cacheDir, name);
+            if (!out.exists() || out.length() == 0) {
+                boolean copiedFromAsset = false;
+                try (InputStream is = getAssets().open("microg/" + name);
+                     FileOutputStream fos = new FileOutputStream(out, false)) {
                     byte[] buf = new byte[16384];
                     int n;
                     while ((n = is.read(buf)) > 0) fos.write(buf, 0, n);
                     fos.flush();
+                    copiedFromAsset = true;
+                } catch (Throwable ignored) {
                 }
-                InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
-                if (res != null && res.success) {
-                    anyInstalled = true;
+                if (!copiedFromAsset) {
+                    downloadBinaryTo(url, out);
                 }
-            } catch (Throwable ignored) {
+            }
+            if (out.exists() && out.length() > 0) {
+                try {
+                    InstallResult res = BlackBoxCore.get().installPackageAsUser(out, 0);
+                    if (res != null && res.success) anyInstalled = true;
+                } catch (Throwable ignored) {
+                }
             }
         }
         if (!isPkgInstalledInVm("com.google.android.gms")) {
