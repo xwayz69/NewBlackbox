@@ -831,6 +831,35 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     QueueBridgeLines(batch);
 }
 
+static bool SafeReadBytes(const void* src, void* dst, size_t len) {
+    if (!src || !dst || len == 0) return false;
+    uintptr_t v = (uintptr_t)src;
+    if (v < 0x10000ULL || v >= 0x0000FFFFFFFFFFFFULL) return false;
+    static int fds[2] = {-1, -1};
+    if (fds[0] < 0) {
+        if (pipe(fds) != 0) return false;
+    }
+    ssize_t w = write(fds[1], src, len);
+    if (w != (ssize_t)len) {
+        if (w > 0) {
+            uint8_t drain[64];
+            while (w > 0) {
+                ssize_t r = read(fds[0], drain, (size_t)w > sizeof(drain) ? sizeof(drain) : (size_t)w);
+                if (r <= 0) break;
+                w -= r;
+            }
+        }
+        return false;
+    }
+    ssize_t r = read(fds[0], dst, len);
+    return r == (ssize_t)len;
+}
+
+template <typename T>
+static bool SafeRead(uintptr_t addr, T& out) {
+    return SafeReadBytes((const void*)addr, &out, sizeof(T));
+}
+
 void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     if (!base) return;
     static bool threadAttached = false;
@@ -848,6 +877,46 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         }
     }
 
+    static int versionState = 0; // 0=unchecked, 1=ok, -1=mismatch
+    static uintptr_t symGetMainCam = 0;
+    static uintptr_t symW2S = 0;
+    static uintptr_t symGetCamW = 0;
+    static uintptr_t symGetCamH = 0;
+    static uintptr_t symGetTr = 0;
+    static uintptr_t symGetPos = 0;
+    static uintptr_t symLookRot = 0;
+    if (versionState == 0) {
+        symGetMainCam = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_main");
+        symW2S = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::WorldToScreenPoint_Injected");
+        symGetCamW = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelWidth");
+        symGetCamH = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Camera::get_pixelHeight");
+        symGetTr = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Component::get_transform");
+        symGetPos = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Transform::get_position_Injected");
+        symLookRot = ResolveIl2CppMethodBySym(base, il2cppHandle, "UnityEngine.Quaternion::LookRotation_Injected");
+        if (!symGetMainCam) {
+            BridgeSendLine("HUD:FFMax | Menunggu IL2CPP...\nESP:[]");
+            return;
+        }
+        uintptr_t expectedCam = base + 0xA0C9ACC;
+        uintptr_t diff = symGetMainCam > expectedCam ? (symGetMainCam - expectedCam) : (expectedCam - symGetMainCam);
+        if (diff > 0x1000) {
+            versionState = -1;
+            char msg[160];
+            snprintf(msg, sizeof(msg), "HUD:FFMax | Versi game != 2.133.1 (cam=0x%lx)\nFOV:0\nESP:[]",
+                     (unsigned long)(symGetMainCam - base));
+            WriteDebugLog(msg);
+            BridgeSendLine(msg);
+            return;
+        }
+        versionState = 1;
+    } else if (versionState < 0) {
+        static int warnTick = 0;
+        if ((warnTick++ % 50) == 0) {
+            BridgeSendLine("HUD:FFMax | Versi game bukan 2.133.1 (butuh update offset)\nFOV:0\nESP:[]");
+        }
+        return;
+    }
+
     struct Quat { float x, y, z, w; };
     typedef void* (*GetPtrFn)();
     typedef void* (*GetPtr1Fn)(void*);
@@ -858,13 +927,13 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
     typedef void (*LookRotFn)(const Vec3*, const Vec3*, Quat*);
 
     auto currentMatchFn = (GetPtrFn)(base + 0x75EBD88);
-    auto getMainCam = (GetPtrFn)(base + 0xA0C9ACC);
-    auto w2s = (W2SFn)(base + 0xA0C9490);
-    auto getCamW = (GetInt1Fn)(base + 0xA0C8F54);
-    auto getCamH = (GetInt1Fn)(base + 0xA0C8F90);
-    auto getTr = (GetPtr1Fn)(base + 0xA1116F8);
-    auto getPos = (GetPosFn)(base + 0xA11FC4C);
-    auto lookRotation = (LookRotFn)(base + 0xA107704);
+    auto getMainCam = (GetPtrFn)(symGetMainCam ? symGetMainCam : (base + 0xA0C9ACC));
+    auto w2s = (W2SFn)(symW2S ? symW2S : (base + 0xA0C9490));
+    auto getCamW = (GetInt1Fn)(symGetCamW ? symGetCamW : (base + 0xA0C8F54));
+    auto getCamH = (GetInt1Fn)(symGetCamH ? symGetCamH : (base + 0xA0C8F90));
+    auto getTr = (GetPtr1Fn)(symGetTr ? symGetTr : (base + 0xA1116F8));
+    auto getPos = (GetPosFn)(symGetPos ? symGetPos : (base + 0xA11FC4C));
+    auto lookRotation = (LookRotFn)(symLookRot ? symLookRot : (base + 0xA107704));
     auto isLocalPlayer = (GetInt1Fn)(base + 0x6FE2244);
     auto isLocalTeammate = (GetInt2Fn)(base + 0x7032608);
     auto getCurHp = (GetInt1Fn)(base + 0x707E2E4);
@@ -898,7 +967,8 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         hasCamPos = true;
     }
 
-    void* localPlayer = *(void**)((uintptr_t)match + 0xD8);
+    void* localPlayer = nullptr;
+    SafeRead((uintptr_t)match + 0xD8, localPlayer);
     Vec3 localPos{0, 0, 0};
     bool hasLocalPos = false;
     if (validPtr(localPlayer)) {
@@ -911,15 +981,18 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
 
     std::vector<void*> players;
     auto readPlayerList = [&](uintptr_t listOff) {
-        void* listPtr = *(void**)((uintptr_t)match + listOff);
-        if (!validPtr(listPtr)) return;
-        void* items = *(void**)((uintptr_t)listPtr + 0x10);
-        int32_t size = *(int32_t*)((uintptr_t)listPtr + 0x18);
-        if (!validPtr(items) || size <= 0) return;
+        void* listPtr = nullptr;
+        if (!SafeRead((uintptr_t)match + listOff, listPtr) || !validPtr(listPtr)) return;
+        void* items = nullptr;
+        int32_t size = 0;
+        if (!SafeRead((uintptr_t)listPtr + 0x10, items) || !validPtr(items)) return;
+        if (!SafeRead((uintptr_t)listPtr + 0x18, size) || size <= 0) return;
         if (size > 64) size = 64;
         for (int32_t i = 0; i < size; ++i) {
-            void* obj = *(void**)((uintptr_t)items + 0x20 + (size_t)i * sizeof(void*));
-            if (validPtr(obj)) players.push_back(obj);
+            void* obj = nullptr;
+            if (SafeRead((uintptr_t)items + 0x20 + (size_t)i * sizeof(void*), obj) && validPtr(obj)) {
+                players.push_back(obj);
+            }
         }
     };
     readPlayerList(0x158);
@@ -959,9 +1032,11 @@ void FfmaxEspTick(uintptr_t base, void* il2cppHandle) {
         int hp = getCurHp(p);
         if (hp <= 0) continue;
 
-        bool knocked = (*(uint8_t*)((uintptr_t)p + 0x1270) != 0) ||
-                       (*(uint8_t*)((uintptr_t)p + 0x1271) != 0) ||
-                       (*(uint8_t*)((uintptr_t)p + 0xB0) != 0);
+        uint8_t k1 = 0, k2 = 0, k3 = 0;
+        SafeRead((uintptr_t)p + 0x1270, k1);
+        SafeRead((uintptr_t)p + 0x1271, k2);
+        SafeRead((uintptr_t)p + 0xB0, k3);
+        bool knocked = (k1 != 0) || (k2 != 0) || (k3 != 0);
         bool isMate = isLocalTeammate(p, 0) != 0;
         if (isMate && !showMate) continue;
 
