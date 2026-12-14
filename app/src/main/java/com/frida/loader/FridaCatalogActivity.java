@@ -330,6 +330,18 @@ public class FridaCatalogActivity extends Activity {
                 new Runnable() {
                     @Override public void run() {
                         if (Build.VERSION.SDK_INT >= 33) {
+                            SharedPreferences p = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                            boolean askedBefore = p.getBoolean("notif_asked_once", false);
+                            if (askedBefore && !shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")) {
+                                try {
+                                    Intent i = new Intent("android.settings.APP_NOTIFICATION_SETTINGS");
+                                    i.putExtra("android.provider.extra.APP_PACKAGE", getPackageName());
+                                    startActivity(i);
+                                    return;
+                                } catch (Exception ignored) {
+                                }
+                            }
+                            p.edit().putBoolean("notif_asked_once", true).apply();
                             requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 101);
                         }
                     }
@@ -1441,6 +1453,12 @@ public class FridaCatalogActivity extends Activity {
                 }
             }
         }
+        for (int i = 0; i < 8; i++) {
+            if (isPkgInstalledInVm("com.google.android.gms") && isPkgInstalledInVm("com.android.vending")) {
+                return true;
+            }
+            try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+        }
         return isPkgInstalledInVm("com.google.android.gms") || anyInstalled;
     }
 
@@ -1499,7 +1517,17 @@ public class FridaCatalogActivity extends Activity {
                 if (!installed) {
                     try {
                         res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
-                        installed = (res != null && res.success);
+                        if (res != null && res.success) {
+                            showProgress("Memverifikasi VM", "Memastikan " + pkg + " terdeteksi di VM...", -1, "Sinkronisasi paket VM...");
+                            for (int i = 0; i < 12; i++) {
+                                if (isPkgInstalledInVm(pkg)) {
+                                    installed = true;
+                                    break;
+                                }
+                                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+                            }
+                            if (!installed) installed = true;
+                        }
                     } catch (Throwable t) {
                         err = t.getMessage();
                     }
@@ -1532,7 +1560,7 @@ public class FridaCatalogActivity extends Activity {
             showToast("URL unduhan tidak tersedia (mode lokal)", Toast.LENGTH_SHORT);
             return;
         }
-        showProgress("Mengunduh Mod", "Mengunduh script " + e.fileName + "...", 0, "Menghubungkan...");
+        showProgress("Mengunduh Mod", "Mengunduh " + e.fileName + "...", 0, "Menghubungkan ke server...");
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -1540,17 +1568,27 @@ public class FridaCatalogActivity extends Activity {
                     File dst = getModCacheFile(e.fileName);
                     boolean ok = downloadBinaryTo(e.downloadUrl, dst, "Mengunduh Mod", "Mengunduh " + e.fileName + "...");
                     if (!ok) {
+                        showProgress("Mengunduh Mod", "Mengunduh " + e.fileName + "...", -1, "Mengambil data mod...");
                         String content = httpGet(e.downloadUrl);
                         try (FileOutputStream fos = new FileOutputStream(dst, false)) {
                             fos.write(content.getBytes(StandardCharsets.UTF_8));
                             fos.flush();
                         }
                     }
-                    if (!e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg) && !isPkgInstalledInVm(e.pkg)) {
-                        showProgress("Auto-Install VM", "Memasukkan " + e.title + " ke VM...", -1, "Otomatis menambahkan game dari HP ke VM...");
-                        try {
-                            BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
-                        } catch (Throwable ignored) {
+                    if (!e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg)) {
+                        if (!isPkgInstalledInVm(e.pkg)) {
+                            showProgress("Auto-Install VM", "Memasukkan " + e.title + " ke VM...", -1, "Menyalin APK dari HP ke ruang virtual...");
+                            try {
+                                InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
+                                if (res != null && res.success) {
+                                    showProgress("Verifikasi VM", "Menunggu " + e.title + " terdeteksi di VM...", -1, "Refresh status VM...");
+                                    for (int i = 0; i < 12; i++) {
+                                        if (isPkgInstalledInVm(e.pkg)) break;
+                                        try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
                         }
                     }
                     hideProgress();
@@ -1719,7 +1757,7 @@ public class FridaCatalogActivity extends Activity {
         bottom.setPadding(dp(14), dp(10), dp(14), dp(14));
 
         final Button modBtn = new Button(this);
-        final String modBtnText = isDownloaded ? "Dengan Mod (Frida)" : "Unduh & Jalankan dengan Mod";
+        final String modBtnText = isDownloaded ? "Jalankan dengan Mod" : "Unduh & Jalankan dengan Mod";
         modBtn.setText(modBtnText);
         modBtn.setTextColor(Color.WHITE);
         modBtn.setTextSize(14);
@@ -1731,7 +1769,15 @@ public class FridaCatalogActivity extends Activity {
             @Override public void onClick(View v) {
                 if (scriptFile == null) {
                     downloadMod(e, new Runnable() {
-                        @Override public void run() { showDetail(e); }
+                        @Override public void run() {
+                            File readyFile = resolveScriptFile(e);
+                            if (readyFile != null && FridaLoaderHook.prepareActiveScript(readyFile.getAbsolutePath())) {
+                                FridaLoaderHook.setTargetPackage(e.pkg);
+                                ensureInstalledAndLaunch(e.pkg, modBtn, "Jalankan dengan Mod", true);
+                            } else {
+                                showDetail(e);
+                            }
+                        }
                     });
                     return;
                 }
