@@ -408,17 +408,22 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
     auto collectIsAlive = (IsFn)(base + 0x2940760);
 
     void* cam = getMainCam();
-    if (!cam) return;
-    int cw = getCamW(cam);
-    int ch = getCamH(cam);
-    if (cw <= 0 || ch <= 0) return;
+    int cw = cam ? getCamW(cam) : 0;
+    int ch = cam ? getCamH(cam) : 0;
+    if (!cam || cw <= 0 || ch <= 0) {
+        char dbg[160];
+        snprintf(dbg, sizeof(dbg), "HUD:DBG hooks=%d cam=%p %dx%d tp=%p tm=%p tc=%p",
+                 g_NextHookIdx, cam, cw, ch, typePlayer, typeMonster, typeCollect);
+        BridgeSendLine(dbg);
+        return;
+    }
 
     void* camTr = getTr(cam);
     Vec3 camPos{0, 0, 0};
     if (camTr) getPos(camTr, &camPos);
 
     std::string json = "[";
-    int pCount = 0, mCount = 0;
+    int pCount = 0, mCount = 0, cCount = 0;
     bool first = true;
 
     auto appendBox = [&](const Vec3& pos, float heightWorld, const char* label, const char* color) {
@@ -486,13 +491,32 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle) {
         }
     }
 
+    if (typeCollect && (tickCount % 3 == 0)) {
+        void* arr = findObjs(typeCollect);
+        if (arr) {
+            uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
+            if (len > 48) len = 48;
+            for (uint32_t i = 0; i < len; ++i) {
+                void* c = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
+                if (!c || !collectIsAlive(c)) continue;
+                void* tr = getTr(c);
+                if (!tr) continue;
+                Vec3 pos{};
+                getPos(tr, &pos);
+                appendBox(pos, 1.0f, "Gather", "#10B981");
+                cCount++;
+            }
+        }
+    }
+
     json += "]";
     char fovBuf[64];
     snprintf(fovBuf, sizeof(fovBuf), "FOV:%.3f", g_FovRadius.load());
     BridgeSendLine(fovBuf);
 
-    char hudBuf[96];
-    snprintf(hudBuf, sizeof(hudBuf), "HUD:Kitty+A64 | Players: %d | Monsters: %d", pCount, mCount);
+    char hudBuf[160];
+    snprintf(hudBuf, sizeof(hudBuf), "HUD:Hooks=%d | P:%d M:%d G:%d | %dx%d",
+             g_NextHookIdx, pCount, mCount, cCount, cw, ch);
     BridgeSendLine(hudBuf);
     BridgeSendLine("ESP:" + json);
     tickCount++;
