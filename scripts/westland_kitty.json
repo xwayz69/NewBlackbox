@@ -2,51 +2,183 @@
   "lib": "libil2cpp.so",
   "patches": [
     {
-      "id": "unli_weapon_durability",
-      "label": "Unlimited Weapon Durability",
-      "type": "patch",
-      "offset": "sym:WeaponAttackAction::DecreaseDurability",
-      "hex": "C0 03 5F D6",
+      "id": "godmode_player",
+      "label": "Godmode (Player Only)",
+      "type": "westland_godmode",
+      "offset": "0x401D384",
       "enabled": false
+    },
+    {
+      "id": "damage_multiplier",
+      "label": "Player Damage Multiplier",
+      "type": "westland_damage",
+      "offset": "0x401DC4C",
+      "value": 10.0,
+      "slider": true,
+      "enabled": false
+    },
+    {
+      "id": "always_critical",
+      "label": "Always Critical (Player)",
+      "type": "westland_crit",
+      "offset": "0x40229FC",
+      "enabled": true
+    },
+    {
+      "id": "instant_kill",
+      "label": "Instant Kill (1-Hit)",
+      "type": "westland_instakill",
+      "offset": "0x401DA80",
+      "enabled": false
+    },
+    {
+      "id": "unli_weapon_durability",
+      "label": "Unlimited Weapon & Armor Durability",
+      "type": "hook_ret_void",
+      "offset": "0x3FA6340",
+      "enabled": true
+    },
+    {
+      "id": "unli_weapon_durability_2",
+      "label": "Unlimited Durability (Resolution)",
+      "type": "hook_ret_void",
+      "offset": "0x3FB0EB8",
+      "enabled": true
     },
     {
       "id": "unli_tool_durability",
       "label": "Unlimited Tool Durability",
-      "type": "patch",
-      "offset": "sym:GatheringToolModel::Use",
-      "hex": "C0 03 5F D6",
-      "enabled": false
+      "type": "hook_ret_void",
+      "offset": "0x3F398E8",
+      "enabled": true
     },
     {
       "id": "tool_never_broken",
       "label": "Tool Never Broken",
-      "type": "patch",
-      "offset": "sym:GatheringToolModel::IsBroken",
-      "hex": "00 00 80 52 C0 03 5F D6",
+      "type": "hook_ret_bool",
+      "offset": "0x3F39894",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "free_energy_run",
+      "label": "Free Energy (Run Location)",
+      "type": "hook_ret_int",
+      "offset": "0x3F0A188",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "free_energy_point",
+      "label": "Free Energy (Run Point)",
+      "type": "hook_ret_int",
+      "offset": "0x3F0A1B0",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "free_energy_spend",
+      "label": "Free Energy (No Spend)",
+      "type": "hook_ret_void",
+      "offset": "0x3F0A028",
+      "enabled": true
+    },
+    {
+      "id": "fast_gather_mult",
+      "label": "Fast Gather Speed",
+      "type": "westland_fast_gather",
+      "offset": "0x3FAAA6C",
+      "value": 15.0,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "critical_gather",
+      "label": "Critical Gather 100%",
+      "type": "hook_ret_bool",
+      "offset": "0x3FAA998",
+      "value": 1,
+      "enabled": true
+    },
+    {
+      "id": "fast_loot_mult",
+      "label": "Fast Loot & Progress Bar",
+      "type": "westland_fast_loot",
+      "offset": "0x3FAE0FC",
+      "value": 15.0,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "quick_loot",
+      "label": "Enable Quick Loot",
+      "type": "hook_ret_bool",
+      "offset": "0x4053FD8",
+      "value": 1,
+      "enabled": true
+    },
+    {
+      "id": "loot_amount_mult",
+      "label": "Loot & Drop Multiplier",
+      "type": "westland_loot_mult",
+      "offset": "0x3EDDFFC",
+      "value": 5.0,
+      "slider": true,
       "enabled": false
+    },
+    {
+      "id": "bonus_gather_drop",
+      "label": "Always Bonus Gather Drop",
+      "type": "hook_ret_bool",
+      "offset": "0x3C72428",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "no_bandit_raid",
+      "label": "Bandit Anger 1% (Anti-Raid)",
+      "type": "hook_ret_float",
+      "offset": "0x404557C",
+      "value": 0.01,
+      "enabled": true
+    },
+    {
+      "id": "no_bandit_invasion",
+      "label": "Disable Bandit Invasion",
+      "type": "hook_ret_bool",
+      "offset": "0x40455C4",
+      "value": 0,
+      "enabled": true
     },
     {
       "id": "unlock_recipes",
       "label": "Unlock All Blueprints/Recipes",
-      "type": "patch",
-      "offset": "sym:RecipesModel::IsRecipeLearned",
-      "hex": "20 00 80 52 C0 03 5F D6",
+      "type": "hook_ret_bool",
+      "offset": "0x3CF1DD8",
+      "value": 1,
       "enabled": false
     },
     {
       "id": "recipes_available",
       "label": "All Recipes Available",
-      "type": "patch",
-      "offset": "sym:RecipesModel::IsRecipeAvailable",
-      "hex": "20 00 80 52 C0 03 5F D6",
+      "type": "hook_ret_bool",
+      "offset": "0x3CF24B4",
+      "value": 1,
       "enabled": false
     },
     {
       "id": "backpack_slots",
       "label": "Extra Backpack Slots",
-      "type": "patch",
-      "offset": "sym:BackpackModel::get_HasAdditionalSlots",
-      "hex": "20 00 80 52 C0 03 5F D6",
+      "type": "hook_ret_bool",
+      "offset": "0x3EF58E8",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "craft_no_consume",
+      "label": "Craft No Consume Materials",
+      "type": "hook_ret_void",
+      "offset": "0x3CEFD44",
       "enabled": false
     }
   ]
