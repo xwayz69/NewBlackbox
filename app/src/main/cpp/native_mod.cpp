@@ -1464,12 +1464,14 @@ void TryRunLastIsleEspOnUnityMain() {
 
 void* ModWorkerThread(void*) {
     WriteDebugLog("=== NativeMod Worker Start ===");
+    EnsureBridgeConnected();
     std::vector<CfgRule> rules = ReadConfigFile();
     std::string waitLib = rules.empty() ? "libil2cpp.so" : rules[0].lib;
 
     for (int i = 0; i < 30; ++i) {
         if (IsIl2CppReady(waitLib.c_str())) break;
         if (i >= 15 && FindLibraryBase(waitLib.c_str()) != 0) break;
+        if (g_BridgeSock < 0 && (i % 2 == 0)) EnsureBridgeConnected();
         usleep(500000);
     }
     sleep(1);
@@ -1482,12 +1484,12 @@ void* ModWorkerThread(void*) {
     snprintf(initMsg, sizeof(initMsg), "il2cppBase=0x%lx handle=%p rules=%zu",
              (unsigned long)g_Il2CppBase, g_Il2CppHandle, rules.size());
     WriteDebugLog(initMsg);
+    BridgeSendLine(std::string("LOG:[NativeMod] ") + initMsg);
 
     bool hasLastIsleEsp = false;
     bool hasFfmaxEsp = false;
     time_t lastMtime = 0;
     int reconnectTicks = 0;
-    EnsureBridgeConnected();
     while (true) {
         if (g_BridgeSock < 0) {
             if (++reconnectTicks >= 40) {
