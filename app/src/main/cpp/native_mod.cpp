@@ -1395,6 +1395,15 @@ void* ModWorkerThread(void*) {
                 if (i + 1 < pending.size()) combined += '\n';
             }
             BridgeSendLine(combined);
+        } else {
+            static int hbTicks = 0;
+            if (++hbTicks >= 120) { // ~3s
+                hbTicks = 0;
+                char hb[96];
+                snprintf(hb, sizeof(hb), "LOG:[NativeMod] Aktif (hooks=%d, patches=%zu)",
+                         g_NextHookIdx, g_Patches.size());
+                BridgeSendLine(hb);
+            }
         }
     }
     return nullptr;
