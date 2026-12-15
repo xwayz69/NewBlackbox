@@ -179,12 +179,14 @@ public class FridaLoaderHook {
     public static synchronized void loadFridaGadget(String packageName) {
         if (loaded) return;
         String targetPkg = getTargetPackage();
+        sendHookLog("[Hook] Init pkg=" + packageName + " target=" + targetPkg);
         if ("NONE".equals(targetPkg)) {
             sendHookLog("[Hook] Mode Standar aktif, skip mod.");
             return;
         }
         if (packageName != null && !targetPkg.isEmpty() && !targetPkg.equals(packageName)) {
             Log.i(TAG, "Skip mod untuk " + packageName + " (target: " + targetPkg + ")");
+            sendHookLog("[Hook] Skip: target=" + targetPkg + " != " + packageName);
             return;
         }
         File nativeCfg = new File(ACTIVE_NATIVE_CFG);
