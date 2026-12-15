@@ -260,6 +260,16 @@ void HookCamUpdateInput(void* self, float frameTime) {
         }
     }
 }
+typedef void (*OneStateUpdateFn)(void*, float);
+OneStateUpdateFn g_OrigOneStateUpdate = nullptr;
+std::atomic<bool> g_OneStateHooked{false};
+void TryRunOneStateEspOnUnityMain(void* sysSelf);
+void HookOneStateUpdate(void* self, float dt) {
+    if (g_OrigOneStateUpdate) {
+        g_OrigOneStateUpdate(self, dt);
+    }
+    TryRunOneStateEspOnUnityMain(self);
+}
 // --- Westland Survival Player-Only & Multiplier Hooks ---
 std::atomic<bool> g_WlGodmode{false};
 std::atomic<bool> g_WlDamageEn{false};
@@ -590,6 +600,18 @@ void ApplyRules(const std::vector<CfgRule>& rules) {
                 hooked = true;
             }
 #endif
+        } else if (r.type == "esp_onestate") {
+            if (!g_OneStateHooked.load(std::memory_order_relaxed)) {
+#ifdef __aarch64__
+                uintptr_t hookAddr = base + 0x3A95900;
+                if (!endAddr || hookAddr < endAddr) {
+                    A64HookFunction((void*)hookAddr, (void*)HookOneStateUpdate, (void**)&g_OrigOneStateUpdate);
+                    g_OneStateHooked.store(true, std::memory_order_relaxed);
+                    g_EspHookSlot.store(101, std::memory_order_relaxed);
+                    LOGI("A64Hook installed: esp_onestate @ 0x3A95900");
+                }
+#endif
+            }
         }
     }
 }
@@ -723,7 +745,7 @@ void* ResolveIl2CppExport(uintptr_t base, void* handle, const char* name) {
     return ResolveElfExport(base, name);
 }
 
-void* FindCSharpSystemType(uintptr_t base, void* il2cppHandle, const char* className) {
+void* FindCSharpSystemTypeNs(uintptr_t base, void* il2cppHandle, const char* ns, const char* className) {
     typedef void* (*DomainGetFn)();
     typedef void* (*ThreadAttachFn)(void*);
     typedef void** (*DomainGetAsmsFn)(void*, size_t*);
@@ -765,11 +787,15 @@ void* FindCSharpSystemType(uintptr_t base, void* il2cppHandle, const char* class
         }
     }
     if (!csharpImg) return nullptr;
-    void* klass = classFromName(csharpImg, "", className);
+    void* klass = classFromName(csharpImg, ns ? ns : "", className);
     if (!klass) return nullptr;
     void* type = classGetType(klass);
     if (!type) return nullptr;
     return typeGetObj(type);
+}
+
+void* FindCSharpSystemType(uintptr_t base, void* il2cppHandle, const char* className) {
+    return FindCSharpSystemTypeNs(base, il2cppHandle, "", className);
 }
 
 uintptr_t ResolveIl2CppMethodBySym(uintptr_t base, void* handle, const std::string& symSpec) {
@@ -1462,6 +1488,202 @@ void TryRunLastIsleEspOnUnityMain() {
     inTick = false;
 }
 
+void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
+    if (!base) return;
+    static void* typePedView = nullptr;
+    if (!typePedView) {
+        typePedView = FindCSharpSystemTypeNs(base, il2cppHandle, "dev.Scripts.ECS.Morpeh.Features.PedViewFeature.Providers", "PedViewProvider");
+    }
+
+    typedef void* (*GetMainCamFn)();
+    typedef void* (*GetStorageCamFn)(void*);
+    typedef void (*SetCamLookDirFn)(void*, float, float, float);
+    typedef void (*W2SFn)(void*, const Vec3*, int, Vec3*);
+    typedef int (*GetIntCamFn)(void*);
+    typedef void* (*GetTrFn)(void*);
+    typedef void (*GetPosFn)(void*, Vec3*);
+    typedef void* (*FindObjsFn)(void*);
+
+    auto getMainCam = (GetMainCamFn)(base + 0x4CED584);
+    auto getStorageCam = (GetStorageCamFn)(base + 0x28CB70C);
+    auto setCamLookDir = (SetCamLookDirFn)(base + 0x28CB77C);
+    auto w2s = (W2SFn)(base + 0x4CECA10);
+    auto getCamW = (GetIntCamFn)(base + 0x4CEBF0C);
+    auto getCamH = (GetIntCamFn)(base + 0x4CEBF48);
+    auto getTr = (GetTrFn)(base + 0x4D36688);
+    auto getPos = (GetPosFn)(base + 0x4D4675C);
+    auto findObjs = (FindObjsFn)(base + 0x4D3F924);
+
+    auto validObj = [](void* p) -> bool {
+        uintptr_t v = (uintptr_t)p;
+        if (v <= 0x10000ULL || v >= 0x0000FFFFFFFFFFFFULL) return false;
+        uintptr_t klass = 0;
+        return SafeRead(v, klass) && klass > 0x10000ULL && klass < 0x0000FFFFFFFFFFFFULL;
+    };
+
+    void* camStorage = nullptr;
+    if (validObj(sysSelf)) {
+        SafeRead((uintptr_t)sysSelf + 0x10, camStorage);
+    }
+    void* cam = validObj(camStorage) ? getStorageCam(camStorage) : nullptr;
+    if (!validObj(cam)) cam = getMainCam();
+    if (!validObj(cam)) return;
+
+    int cw = getCamW(cam);
+    int ch = getCamH(cam);
+    if (cw <= 0 || ch <= 0) return;
+
+    void* camTr = getTr(cam);
+    Vec3 camPos{0, 0, 0};
+    bool hasCamPos = false;
+    if (validObj(camTr)) {
+        getPos(camTr, &camPos);
+        hasCamPos = true;
+    }
+
+    bool espOn = g_EspEnabled.load(std::memory_order_relaxed);
+    bool aimOn = g_AimAssistEnabled.load(std::memory_order_relaxed);
+    float fovNorm = g_FovRadius.load(std::memory_order_relaxed);
+    float fovPx = (fovNorm > 0.0f ? fovNorm : 0.22f) * (float)ch;
+
+    float bestWorldDist = 999999.0f;
+    bool hasBestAim = false;
+    Vec3 bestAimPos{0, 0, 0};
+
+    std::string json = "[";
+    bool first = true;
+    int pedCount = 0;
+
+    if (typePedView) {
+        void* arr = findObjs(typePedView);
+        if (validObj(arr)) {
+            uint32_t len = 0;
+            SafeRead((uintptr_t)arr + 0x18, len);
+            if (len > 64) len = 64;
+
+            struct PedSample { Vec3 pos; float camDist; };
+            std::vector<PedSample> samples;
+            samples.reserve(len);
+            int localIdx = -1;
+            float minCamDist = 4.6f;
+
+            for (uint32_t i = 0; i < len; ++i) {
+                void* p = nullptr;
+                if (!SafeRead((uintptr_t)arr + 0x20 + i * sizeof(void*), p) || !validObj(p)) continue;
+                void* tr = getTr(p);
+                if (!validObj(tr)) continue;
+                Vec3 pos{};
+                getPos(tr, &pos);
+                float dCam = 9999.0f;
+                if (hasCamPos) {
+                    float dx = pos.x - camPos.x;
+                    float dy = pos.y - camPos.y;
+                    float dz = pos.z - camPos.z;
+                    dCam = sqrtf(dx * dx + dy * dy + dz * dz);
+                    if (dCam < minCamDist) {
+                        minCamDist = dCam;
+                        localIdx = (int)samples.size();
+                    }
+                }
+                samples.push_back({pos, dCam});
+            }
+
+            for (int i = 0; i < (int)samples.size(); ++i) {
+                if (i == localIdx) continue;
+                const Vec3& pos = samples[i].pos;
+                float dist = samples[i].camDist;
+                if (dist > 300.0f) continue;
+
+                Vec3 headPos{pos.x, pos.y + 1.75f, pos.z};
+                Vec3 aimPos{pos.x, pos.y + 1.45f, pos.z};
+
+                if (aimOn && hasCamPos && dist <= 180.0f) {
+                    Vec3 aimScr{};
+                    w2s(cam, &aimPos, 2, &aimScr);
+                    if (aimScr.z > 0.1f) {
+                        float sx = aimScr.x;
+                        float sy = (float)ch - aimScr.y;
+                        float sd = sqrtf((sx - (float)cw * 0.5f) * (sx - (float)cw * 0.5f) +
+                                         (sy - (float)ch * 0.5f) * (sy - (float)ch * 0.5f));
+                        if (sd <= fovPx && dist < bestWorldDist) {
+                            bestWorldDist = dist;
+                            bestAimPos = aimPos;
+                            hasBestAim = true;
+                        }
+                    }
+                }
+
+                if (!espOn) continue;
+                Vec3 spFoot{}, spHead{};
+                w2s(cam, &pos, 2, &spFoot);
+                w2s(cam, &headPos, 2, &spHead);
+                if (spFoot.z <= 0.1f || spHead.z <= 0.1f) continue;
+
+                float nx = spFoot.x / (float)cw;
+                float nyFoot = 1.0f - (spFoot.y / (float)ch);
+                float nyHead = 1.0f - (spHead.y / (float)ch);
+                float nh = fabsf(nyFoot - nyHead);
+                if (nh < 0.015f) nh = 0.015f;
+                float nw = nh * 0.55f;
+                float nyCenter = (nyHead + nyFoot) * 0.5f;
+
+                char item[256];
+                snprintf(item, sizeof(item),
+                         "%s{\"norm\":true,\"x\":%.4f,\"y\":%.4f,\"w\":%.4f,\"h\":%.4f,\"label\":\"Ped [%dm]\",\"color\":\"#EF4444\"}",
+                         first ? "" : ",", nx, nyCenter, nw, nh, (int)dist);
+                json += item;
+                first = false;
+                pedCount++;
+            }
+        }
+    }
+
+    if (aimOn && hasBestAim && validObj(camStorage) && hasCamPos) {
+        float dx = bestAimPos.x - camPos.x;
+        float dy = bestAimPos.y - camPos.y;
+        float dz = bestAimPos.z - camPos.z;
+        float len = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (len > 0.1f) {
+            setCamLookDir(camStorage, dx / len, dy / len, dz / len);
+        }
+    }
+
+    json += "]";
+    static int osTick = 0;
+    static float lastFov = -1.0f;
+    osTick++;
+    std::vector<std::string> batch;
+    float sendFov = aimOn ? fovNorm : 0.0f;
+    if (fabsf(sendFov - lastFov) > 0.001f || (osTick % 30 == 0)) {
+        lastFov = sendFov;
+        char fbuf[48];
+        snprintf(fbuf, sizeof(fbuf), "FOV:%.3f", sendFov);
+        batch.emplace_back(fbuf);
+    }
+    char hbuf[128];
+    snprintf(hbuf, sizeof(hbuf), "HUD:OneState | Peds:%d | Aim:%s", pedCount, aimOn ? "ON" : "OFF");
+    batch.emplace_back(hbuf);
+    batch.emplace_back(espOn ? ("ESP:" + json) : "ESP:[]");
+    QueueBridgeLines(batch);
+}
+
+void TryRunOneStateEspOnUnityMain(void* sysSelf) {
+    if ((!g_EspEnabled.load(std::memory_order_relaxed) && !g_AimAssistEnabled.load(std::memory_order_relaxed)) || !g_Il2CppBase) return;
+    static thread_local bool inTick = false;
+    static long long lastTickMs = 0;
+    if (inTick) return;
+
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+    if (nowMs - lastTickMs < 16) return;
+
+    inTick = true;
+    lastTickMs = nowMs;
+    OneStateEspTick(g_Il2CppBase, g_Il2CppHandle, sysSelf);
+    inTick = false;
+}
+
 void* ModWorkerThread(void*) {
     WriteDebugLog("=== NativeMod Worker Start ===");
     EnsureBridgeConnected();
@@ -1514,7 +1736,7 @@ void* ModWorkerThread(void*) {
                 hasLastIsleEsp = false;
                 hasFfmaxEsp = false;
                 for (const auto& r : rules) {
-                    if (r.type == "esp_lastisle") {
+                    if (r.type == "esp_lastisle" || r.type == "esp_onestate") {
                         hasLastIsleEsp = true;
                         espFlag = r.enabled;
                     } else if (r.type == "esp_ffmax") {
