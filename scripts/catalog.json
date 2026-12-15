@@ -2,6 +2,20 @@
   "version": 2,
   "mods": [
     {
+      "id": "onestate",
+      "title": "OneState RP",
+      "package": "com.Chillgaming.oneState",
+      "version": "Latest",
+      "file": "onestate_kitty.json",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/onestate_kitty.json",
+      "features": [
+        "KittyMemory + And64InlineHook (No Frida)",
+        "ESP Ped / Player WorldToScreen",
+        "Draw Aim FOV Circle",
+        "Aim Assist (MainCamera LookDirection)"
+      ]
+    },
+    {
       "id": "ffmax",
       "title": "Free Fire MAX",
       "package": "com.dts.freefiremax",
