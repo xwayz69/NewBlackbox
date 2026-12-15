@@ -1488,11 +1488,20 @@ void TryRunLastIsleEspOnUnityMain() {
     inTick = false;
 }
 
+static std::atomic<bool> g_OneStateInWorld{false};
+
 void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
     if (!base) return;
     static void* typePedView = nullptr;
+    static long long lastTypeTryMs = 0;
     if (!typePedView) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+        if (nowMs - lastTypeTryMs < 1000) return;
+        lastTypeTryMs = nowMs;
         typePedView = FindCSharpSystemTypeNs(base, il2cppHandle, "dev.Scripts.ECS.Morpeh.Features.PedViewFeature.Providers", "PedViewProvider");
+        if (!typePedView) return;
     }
 
     typedef void* (*GetMainCamFn)();
@@ -1527,11 +1536,17 @@ void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
     }
     void* cam = validObj(camStorage) ? getStorageCam(camStorage) : nullptr;
     if (!validObj(cam)) cam = getMainCam();
-    if (!validObj(cam)) return;
+    if (!validObj(cam)) {
+        g_OneStateInWorld.store(false, std::memory_order_relaxed);
+        return;
+    }
 
     int cw = getCamW(cam);
     int ch = getCamH(cam);
-    if (cw <= 0 || ch <= 0) return;
+    if (cw <= 0 || ch <= 0) {
+        g_OneStateInWorld.store(false, std::memory_order_relaxed);
+        return;
+    }
 
     void* camTr = getTr(cam);
     Vec3 camPos{0, 0, 0};
@@ -1553,6 +1568,7 @@ void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
     std::string json = "[";
     bool first = true;
     int pedCount = 0;
+    size_t rawSamples = 0;
 
     if (typePedView) {
         void* arr = findObjs(typePedView);
@@ -1587,6 +1603,7 @@ void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
                 }
                 samples.push_back({pos, dCam});
             }
+            rawSamples = samples.size();
 
             for (int i = 0; i < (int)samples.size(); ++i) {
                 if (i == localIdx) continue;
@@ -1638,6 +1655,8 @@ void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
         }
     }
 
+    g_OneStateInWorld.store(rawSamples > 0, std::memory_order_relaxed);
+
     if (aimOn && hasBestAim && validObj(camStorage) && hasCamPos) {
         float dx = bestAimPos.x - camPos.x;
         float dy = bestAimPos.y - camPos.y;
@@ -1661,7 +1680,11 @@ void OneStateEspTick(uintptr_t base, void* il2cppHandle, void* sysSelf) {
         batch.emplace_back(fbuf);
     }
     char hbuf[128];
-    snprintf(hbuf, sizeof(hbuf), "HUD:OneState | Peds:%d | Aim:%s", pedCount, aimOn ? "ON" : "OFF");
+    if (rawSamples == 0) {
+        snprintf(hbuf, sizeof(hbuf), "HUD:OneState | Loading Server...");
+    } else {
+        snprintf(hbuf, sizeof(hbuf), "HUD:OneState | Peds:%d | Aim:%s", pedCount, aimOn ? "ON" : "OFF");
+    }
     batch.emplace_back(hbuf);
     batch.emplace_back(espOn ? ("ESP:" + json) : "ESP:[]");
     QueueBridgeLines(batch);
@@ -1676,7 +1699,8 @@ void TryRunOneStateEspOnUnityMain(void* sysSelf) {
     struct timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
     long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
-    if (nowMs - lastTickMs < 16) return;
+    long long minInterval = g_OneStateInWorld.load(std::memory_order_relaxed) ? 16 : 500;
+    if (nowMs - lastTickMs < minInterval) return;
 
     inTick = true;
     lastTickMs = nowMs;
