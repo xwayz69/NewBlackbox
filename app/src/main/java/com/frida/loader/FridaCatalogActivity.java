@@ -1365,12 +1365,13 @@ public class FridaCatalogActivity extends Activity {
 
     private boolean isGameAddedToVm(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
-        return prefs.getBoolean("vm_added_" + pkg, false) && isPkgInstalledInVm(pkg);
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean("vm_added_" + pkg, false)
+                && isPkgInstalledInVm(pkg);
     }
 
     private void markGameAddedToVm(String pkg) {
         if (pkg == null || pkg.isEmpty()) return;
-        prefs.edit().putBoolean("vm_added_" + pkg, true).apply();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean("vm_added_" + pkg, true).apply();
     }
 
     private boolean isPkgInstalledOnHost(String pkg) {
@@ -1522,13 +1523,14 @@ public class FridaCatalogActivity extends Activity {
         }
         final boolean gameReady = isPkgInstalledInVm(pkg);
         if (gameReady) {
-            String prevPkg = prefs.getString("last_launched_pkg", "");
+            SharedPreferences vmPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String prevPkg = vmPrefs.getString("last_launched_pkg", "");
             if (!prevPkg.isEmpty() && !prevPkg.equals(pkg)) {
                 try {
                     BlackBoxCore.get().stopPackage(prevPkg, 0);
                 } catch (Throwable ignored) {}
             }
-            prefs.edit().putString("last_launched_pkg", pkg).apply();
+            vmPrefs.edit().putString("last_launched_pkg", pkg).apply();
             if (withMod) ensureOverlayStarted();
             else stopOverlayService();
             BlackBoxCore.get().launchApk(pkg, 0);
