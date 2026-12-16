@@ -62,6 +62,76 @@
       "value": 15.0,
       "slider": true,
       "enabled": true
+    },
+    {
+      "id": "no_recoil_cam",
+      "label": "No Recoil (Camera)",
+      "type": "hook_ret_float",
+      "offset": "0x1EB4D38",
+      "value": 0.0,
+      "enabled": true
+    },
+    {
+      "id": "no_recoil_apply",
+      "label": "No Recoil (Disable ApplyRecoil)",
+      "type": "hook_ret_bool",
+      "offset": "0x1EC5AD0",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "no_recoil_update",
+      "label": "No Recoil (Skip UpdateRecoil)",
+      "type": "hook_ret_void",
+      "offset": "0x1EBF4BC",
+      "enabled": true
+    },
+    {
+      "id": "anti_fall_damage",
+      "label": "Anti Fall Damage",
+      "type": "hook_ret_void",
+      "offset": "0x1ED3188",
+      "enabled": true
+    },
+    {
+      "id": "anti_fall_ratio",
+      "label": "Anti Fall Damage (Height Ratio 0)",
+      "type": "hook_ret_float",
+      "offset": "0x1ED2ECC",
+      "value": 0.0,
+      "enabled": true
+    },
+    {
+      "id": "underwater_move",
+      "label": "Underwater Move (No Swim Lock)",
+      "type": "hook_ret_bool",
+      "offset": "0x2113CDC",
+      "value": 0,
+      "enabled": false
+    },
+    {
+      "id": "underwater_mount",
+      "label": "Underwater Mount Limit (999m)",
+      "type": "hook_ret_float",
+      "offset": "0x209DEC4",
+      "value": 999.0,
+      "enabled": false
+    },
+    {
+      "id": "infinite_fuel_drive",
+      "label": "Infinite Fuel (Vehicle)",
+      "type": "hook_ret_float",
+      "offset": "0x2087EC0",
+      "value": 0.0,
+      "enabled": false
+    },
+    {
+      "id": "infinite_fuel_ride",
+      "label": "Infinite Fuel (Rideable)",
+      "type": "hook_ret_float",
+      "offset": "0x20A5418",
+      "value": 0.0,
+      "enabled": false
     }
   ]
 }

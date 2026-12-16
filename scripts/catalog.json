@@ -38,9 +38,10 @@
       "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/lastisle_kitty.json",
       "features": [
         "KittyMemory + And64InlineHook (No Frida)",
-        "ESP Player, Monster & Gather (WorldToScreen)",
+        "ESP Player, Monster, Gather & Loot Box",
         "Aim Assist, Aim Lock & FOV Circle",
-        "Teleport Forward & To Closest Target"
+        "Teleport Forward, Target & Loot Box List",
+        "No Recoil, Anti Fall Damage, Underwater Move & Infinite Fuel"
       ]
     },
     {
