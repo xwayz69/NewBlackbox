@@ -2,17 +2,7 @@
 // Generated from /storage/emulated/0/Download/com.chuangg.lastisle.and_dump.cs
 
 const CONFIG = {
-    NO_RECOIL: true,
-    NO_SPREAD: true,
-    FAST_RELOAD: true,
-    UNLIMITED_DURABILITY: true,
-    FAST_GATHER: true,             // Fast gather length, auto-mining CD, & StoneBorn duration
-    GATHER_DAMAGE_MULTIPLIER: 38.5, // Multiply TryDigStone damage (1.0 = normal)
-    FAST_OPEN_BOX_MULTIPLIER: 14.0, // Fast loot/open box progress bar (1.0 = normal)
-    CRAFT_TIME_MINUS_85: true,     // Reduce craft/produce time by 85%
-    NO_FALL_DAMAGE: true,
-    MOVE_SPEED_MULTIPLIER: 46.0,    // 1.0 = normal (jangan terlalu tinggi agar tidak rubberband server)
-    ESP_OVERLAY: true,              // Stream live ESP + W2S ke FridaOverlayManager (127.0.0.1:25.0)
+    ESP_OVERLAY: true,              // Stream live ESP + W2S ke FridaOverlayManager
     ESP_PLAYER: true,               // Player Box, Name, HP & Distance
     ESP_PLAYER_SKELETON: true,      // Player Skeleton Bone
     ESP_SHOW_TEAMMATE: false,       // false = sembunyikan teman 1 team / 1 party
@@ -22,12 +12,13 @@ const CONFIG = {
     ESP_ANCHOR: true,               // Anchor / Occupy Building (Base TC)
     ESP_DEFENSE: true,              // Defense (Sentry, AutoWeapon, Trap)
     ESP_MAX_DISTANCE: 250,          // Jarak maksimal ESP (meter)
-    AIM_ASSIST: true,               // Aim Assist ke Player terdekat di dalam Draw Zone
-    AIM_TARGET_MONSTER: true,       // true = ikut lock Monster/Hewan
-    AIM_TARGET_DEFENSE: true,       // true = ikut lock Defense (Sentry/AutoWeapon/Trap)
-    AIM_FOV: 0.15,                  // Radius Draw Zone FOV (0.08 - 0.40)
-    AIM_MAX_DISTANCE: 190,          // Jarak maksimal Aim Assist (meter)
-    AIM_SMOOTH: 1.00                // Kehalusan lock (0.1 = halus, 1.0 = snap)
+    AIM_ASSIST: false,              // Disabled (ESP & TP only)
+    AIM_TARGET_MONSTER: false,
+    AIM_TARGET_DEFENSE: false,
+    AIM_FOV: 0.0,
+    AIM_MAX_DISTANCE: 0,
+    AIM_SMOOTH: 1.0,
+    TP_DISTANCE: 15.0               // Jarak Teleport maju (meter)
 };
 
 function waitForModule(name, cb) {
@@ -50,7 +41,9 @@ function waitForIl2CppReady(cb) {
         try {
             const m = Process.findModuleByName("libil2cpp.so");
             if (!m) return;
-            const domainGetPtr = Module.findExportByName("libil2cpp.so", "il2cpp_domain_get");
+            const domainGetPtr = (typeof m.findExportByName === "function")
+                ? m.findExportByName("il2cpp_domain_get")
+                : Module.findExportByName("libil2cpp.so", "il2cpp_domain_get");
             if (!domainGetPtr) return;
             const domainGet = new NativeFunction(domainGetPtr, "pointer", []);
             const domain = domainGet();
@@ -112,126 +105,6 @@ function patchRetVoid(addr) {
 waitForIl2CppReady((base) => {
     console.log("[LastIsle] libil2cpp.so base:", base);
 
-    // 1. No Recoil
-    if (CONFIG.NO_RECOIL) {
-        safeRun("No Recoil", () => {
-            patchRetFloat(base.add(0x1EB4D38), 0.0);   // get_Recoil
-            patchRetFloat(base.add(0x1EC3C2C), 0.0);   // get_Recoil
-            patchRetFloat(base.add(0x1EC5AD8), 0.0);   // get_RecoilSpring
-            patchRetBool(base.add(0x1EC5AD0), false);  // get_ApplyRecoil
-            patchRetInt(base.add(0x24FD9A0), 0);       // get_recoilForce
-            patchRetVoid(base.add(0x1EB4D40));         // set_Recoil
-            patchRetVoid(base.add(0x1EBF4BC));         // UpdateRecoil
-        });
-    }
-
-    // 2. No Spread
-    if (CONFIG.NO_SPREAD) {
-        safeRun("No Spread", () => {
-            patchRetFloat(base.add(0x251B2F8), 0.0); // UpdateCurMaxSpread
-            patchRetFloat(base.add(0x251B3C8), 0.0); // GetCurMaxSpread
-            patchRetFloat(base.add(0x251B4A8), 0.0); // GetBaseSpread
-            patchRetVoid(base.add(0x253306C));       // ClientDoCheck
-        });
-    }
-
-    // 3. Fast Reload
-    if (CONFIG.FAST_RELOAD) {
-        safeRun("Fast Reload", () => {
-            patchRetFloat(base.add(0x24FD9EC), 0.2); // get_reloadTime
-            patchRetBool(base.add(0x205AB64), true); // ShootableWeapon.EnableInterruptReloading
-            const fn1 = base.add(0x1ECB0DC); // AnimatorMonitor.OnWeaponFireReloadChange
-            const orig1 = new NativeFunction(fn1, "void", ["pointer", "float"]);
-            Interceptor.replace(fn1, new NativeCallback((self, multi) => {
-                orig1(self, Math.max(multi, 5.0));
-            }, "void", ["pointer", "float"]));
-            const fn2 = base.add(0x1ECB130); // AnimatorMonitor._LocalWeaponFireReloadChange
-            const orig2 = new NativeFunction(fn2, "void", ["pointer", "float"]);
-            Interceptor.replace(fn2, new NativeCallback((self, multi) => {
-                orig2(self, Math.max(multi, 5.0));
-            }, "void", ["pointer", "float"]));
-        });
-    }
-
-    // 4. Unlimited Durability
-    if (CONFIG.UNLIMITED_DURABILITY) {
-        safeRun("Unlimited Durability", () => {
-            patchRetBool(base.add(0x1FDD204), false); // EnableReduceDurability -> false
-            patchRetBool(base.add(0x1FB1824), false); // CheckEnableReduceDurability -> false
-            patchRetVoid(base.add(0x192C16C));        // ReduceDurabilityThisTime -> RET
-            patchRetVoid(base.add(0x25D3118));        // SaveDurabilityChangedInfo -> RET
-            patchRetVoid(base.add(0x2609FE8));        // ChangeInventoryCacheDurability -> RET
-        });
-    }
-
-    // 5. Fast Gather & Gather Damage
-    if (CONFIG.FAST_GATHER) {
-        safeRun("Fast Gather", () => {
-            patchRetBool(base.add(0x2CDF7AC), true);  // EnableGatherOnClient -> true
-            patchRetFloat(base.add(0x2659820), 0.2);  // GetGatheringLength -> 0.2s
-            patchRetFloat(base.add(0x265C6FC), 0.2);  // GetGatheringLength -> 0.2s
-            patchRetFloat(base.add(0x266066C), 0.2);  // GetGatheringLength -> 0.2s
-            patchRetFloat(base.add(0x266DD54), 0.2);  // ZeroBuildingObject.GetGatheringLength -> 0.2s
-            patchRetInt(base.add(0x2558CC8), 1);      // get_AutoMiningMaxCDFrame -> 1
-            patchRetInt(base.add(0x2558E30), 1);      // get_AutoMiningCDFrame -> 1
-            Interceptor.attach(base.add(0x25A1F0C), { // GetStoneBorn
-                onLeave(retval) {
-                    if (!retval.isNull()) {
-                        retval.add(0x18).writeS32(1); // DurationPerStone = 1
-                    }
-                }
-            });
-        });
-    }
-
-    if (CONFIG.GATHER_DAMAGE_MULTIPLIER > 1.0) {
-        safeRun("Gather Damage x" + CONFIG.GATHER_DAMAGE_MULTIPLIER, () => {
-            const digAddr = base.add(0x25E6584); // TryDigStone(int mineInvID, int toolInvID, float damage, int instanceID)
-            const origDig = new NativeFunction(digAddr, "void", ["pointer", "int", "int", "float", "int"]);
-            Interceptor.replace(digAddr, new NativeCallback((self, mineId, toolId, dmg, instId) => {
-                origDig(self, mineId, toolId, dmg * CONFIG.GATHER_DAMAGE_MULTIPLIER, instId);
-            }, "void", ["pointer", "int", "int", "float", "int"]));
-        });
-    }
-
-    // 6. Fast Open Box / Loot Progress Bar
-    if (CONFIG.FAST_OPEN_BOX_MULTIPLIER > 1.0) {
-        safeRun("Fast Open Box x" + CONFIG.FAST_OPEN_BOX_MULTIPLIER, () => {
-            const openBoxAddr = base.add(0x1D611C8); // UpdateOpenBox(float frametime)
-            const origOpenBox = new NativeFunction(openBoxAddr, "void", ["pointer", "float"]);
-            Interceptor.replace(openBoxAddr, new NativeCallback((self, frametime) => {
-                origOpenBox(self, frametime * CONFIG.FAST_OPEN_BOX_MULTIPLIER);
-            }, "void", ["pointer", "float"]));
-        });
-    }
-
-    // 7. Craft Time -85% (GetProduceInventoryCostTime)
-    if (CONFIG.CRAFT_TIME_MINUS_85) {
-        safeRun("Craft Time -85%", () => {
-            Interceptor.attach(base.add(0x258F574), { // GetProduceInventoryCostTime
-                onLeave(retval) {
-                    const v = retval.toInt32();
-                    if (v > 1) retval.replace(Math.max(1, Math.round(v * 0.15)));
-                }
-            });
-        });
-    }
-
-    // 8. No Fall Damage
-    if (CONFIG.NO_FALL_DAMAGE) {
-        safeRun("No Fall Damage", () => {
-            patchRetFloat(base.add(0x1ED2ECC), 0.0); // GetFallDamageHeightRatio
-            patchRetVoid(base.add(0x1ED3188));       // _LocalFallDamage
-        });
-    }
-
-    // 9. Move Speed Multiplier
-    if (CONFIG.MOVE_SPEED_MULTIPLIER > 1.0) {
-        safeRun("Move Speed x" + CONFIG.MOVE_SPEED_MULTIPLIER, () => {
-            patchRetFloat(base.add(0x20DCA2C), CONFIG.MOVE_SPEED_MULTIPLIER); // get_MoveSpeedMultiplier
-        });
-    }
-
     // 10. Live WorldToScreen ESP (Player + Skeleton, Gather, Monster, Loot/AirDrop, Turret)
     if (CONFIG.ESP_OVERLAY) {
         safeRun("ESP Overlay + Skeleton", () => {
@@ -241,6 +114,9 @@ waitForIl2CppReady((base) => {
             const getCamPixelH = new NativeFunction(base.add(0x3CC7528), "int", ["pointer"]);
             const getTransform = new NativeFunction(base.add(0x3D140A4), "pointer", ["pointer"]);
             const getPosInjected = new NativeFunction(base.add(0x3D23AD8), "void", ["pointer", "pointer"]);
+            const setPosInjected = new NativeFunction(base.add(0x3D23B70), "void", ["pointer", "pointer"]);
+            const rccTeleport = new NativeFunction(base.add(0x1F4D500), "void", ["pointer", "float", "float", "float"]);
+            const rccSetPos = new NativeFunction(base.add(0x1F1CA64), "void", ["pointer", "float", "float", "float"]);
             const getBoneTransform = new NativeFunction(base.add(0x3CB0CC4), "pointer", ["pointer", "int"]);
             const isLocalPlayerFn = new NativeFunction(base.add(0x334048C), "int", ["pointer"]);
             const playerGetName = new NativeFunction(base.add(0x2CB3B0C), "pointer", ["pointer"]);
@@ -314,10 +190,13 @@ waitForIl2CppReady((base) => {
                             }
                         }
                         if (!csharpImage) return null;
+                        const dot = className.lastIndexOf(".");
+                        const ns = dot >= 0 ? className.substring(0, dot) : "";
+                        const cls = dot >= 0 ? className.substring(dot + 1) : className;
                         klass = il2cppClassFromName(
                             csharpImage,
-                            Memory.allocUtf8String(""),
-                            Memory.allocUtf8String(className)
+                            Memory.allocUtf8String(ns),
+                            Memory.allocUtf8String(cls)
                         );
                         if (klass.isNull()) return null;
                         klassCache[className] = klass;
@@ -359,11 +238,32 @@ waitForIl2CppReady((base) => {
 
             Interceptor.attach(base.add(0x288962C), { onEnter(a) { addMap(loots, a[0], "airdrop", 80); } }); // AirDropBox.OnEnable
             Interceptor.attach(base.add(0x288969C), { onEnter(a) { delMap(loots, a[0]); } }); // AirDropBox.OnDisable
-            Interceptor.attach(base.add(0x2C68F70), { onEnter(a) { addMap(loots, a[0], "supply", 80); } }); // SupplyBoxCtrl.Awake
+            Interceptor.attach(base.add(0x2C68F70), { onEnter(a) { addMap(loots, a[0], "supply", 120); } }); // SupplyBoxCtrl.Awake
+            Interceptor.attach(base.add(0x2C6A808), { onEnter(a) { addMap(loots, a[0], "supply", 120); } }); // SupplyBoxCtrl.OnStartClient
+            Interceptor.attach(base.add(0x2C6FF30), { onEnter(a) { addMap(loots, a[0], "supply", 120); } }); // SupplyBoxCtrl.OnEnable
+            Interceptor.attach(base.add(0x2C6EA0C), { onEnter(a) { addMap(loots, a[0], "supply", 120); } }); // SupplyBoxCtrl.PoolOBJReuse
             Interceptor.attach(base.add(0x2C69E5C), { onEnter(a) { delMap(loots, a[0]); } }); // SupplyBoxCtrl.OnDisable
             Interceptor.attach(base.add(0x2C6B45C), { onEnter(a) { delMap(loots, a[0]); } }); // SupplyBoxCtrl.OnDestroy
+            Interceptor.attach(base.add(0x2C6E598), { onEnter(a) { delMap(loots, a[0]); } }); // SupplyBoxCtrl.PoolOBJReset
+
+            Interceptor.attach(base.add(0x2C4F448), { onEnter(a) { addMap(loots, a[0], "invisible", 80); } }); // InvisibleDropItemBoxCtrl.OnStartClient
+            Interceptor.attach(base.add(0x2C4FD2C), { onEnter(a) { delMap(loots, a[0]); } }); // InvisibleDropItemBoxCtrl.OnDisable
+            Interceptor.attach(base.add(0x2C501D4), { onEnter(a) { delMap(loots, a[0]); } }); // InvisibleDropItemBoxCtrl.PoolOBJReset
+
             Interceptor.attach(base.add(0x2681AFC), { onEnter(a) { addMap(loots, a[0], "randombox", 80); } }); // RandomItemBoxCtrl.Awake
+            Interceptor.attach(base.add(0x26797F4), { onEnter(a) { addMap(loots, a[0], "randombox", 80); } }); // RandomItemBoxCtrl.Init
             Interceptor.attach(base.add(0x2681C78), { onEnter(a) { delMap(loots, a[0]); } }); // RandomItemBoxCtrl.OnDestroy
+
+            Interceptor.attach(base.add(0x29429C4), { onEnter(a) { addMap(loots, a[0], "dropbag", 80); } }); // CommonDropInventoryCtrl.Awake
+            Interceptor.attach(base.add(0x2942B58), { onEnter(a) { delMap(loots, a[0]); } }); // CommonDropInventoryCtrl.OnDestroy
+
+            Interceptor.attach(base.add(0x20926B4), { onEnter(a) { addMap(loots, a[0], "item", 120); } }); // ItemPickup.Awake
+            Interceptor.attach(base.add(0x2092F5C), { onEnter(a) { addMap(loots, a[0], "item", 120); } }); // ItemPickup.OnEnable
+            Interceptor.attach(base.add(0x2093298), { onEnter(a) { addMap(loots, a[0], "item", 120); } }); // ItemPickup.OnStartClient
+            Interceptor.attach(base.add(0x2093EC4), { onEnter(a) { addMap(loots, a[0], "item", 120); } }); // ItemPickup.PoolOBJReuse
+            Interceptor.attach(base.add(0x2093044), { onEnter(a) { delMap(loots, a[0]); } }); // ItemPickup.OnDisable
+            Interceptor.attach(base.add(0x2092A04), { onEnter(a) { delMap(loots, a[0]); } }); // ItemPickup.OnDestroy
+            Interceptor.attach(base.add(0x2093E38), { onEnter(a) { delMap(loots, a[0]); } }); // ItemPickup.PoolOBJReset
 
             const anchors = new Map();
 
@@ -489,20 +389,53 @@ waitForIl2CppReady((base) => {
             let connecting = false;
             let writing = false;
             let pendingMsg = null;
+            let pendingTpCmd = null;
+            let lastConnErr = "";
+            function readBridgeCommands(inp) {
+                if (!inp) return;
+                let rxBuf = "";
+                function next() {
+                    inp.read(256).then((ab) => {
+                        if (!ab || ab.byteLength === 0) return;
+                        const u8 = new Uint8Array(ab);
+                        for (let i = 0; i < u8.length; i++) {
+                            rxBuf += String.fromCharCode(u8[i]);
+                        }
+                        let nl;
+                        while ((nl = rxBuf.indexOf("\n")) !== -1) {
+                            const line = rxBuf.substring(0, nl).trim();
+                            rxBuf = rxBuf.substring(nl + 1);
+                            if (line.indexOf("CMD:") === 0) {
+                                pendingTpCmd = line.substring(4).trim();
+                            }
+                        }
+                        next();
+                    }).catch(() => {});
+                }
+                next();
+            }
             function ensureBridge() {
                 if (bridgeOut || connecting) return;
                 connecting = true;
-                Socket.connect({ host: "127.0.0.1", port: 27052 }).then((conn) => {
+                Socket.connect({ host: "127.0.0.1", port: 27055 }).then((conn) => {
                     bridgeConn = conn;
                     bridgeOut = conn.output;
                     connecting = false;
                     writing = false;
+                    lastConnErr = "";
+                    readBridgeCommands(conn.input);
                     console.log("[LastIsle] ESP Bridge Connected!");
-                }).catch(() => {
+                    sendLine("LOG:[LastIsle] ESP Bridge Connected!\n");
+                }).catch((err) => {
                     bridgeConn = null;
                     bridgeOut = null;
                     connecting = false;
                     writing = false;
+                    const msg = err && err.message ? err.message : String(err);
+                    if (msg !== lastConnErr) {
+                        lastConnErr = msg;
+                        console.log("[LastIsle WARN] Bridge connect err: " + msg);
+                    }
                 });
             }
             function flushWrite() {
@@ -510,9 +443,10 @@ waitForIl2CppReady((base) => {
                 const str = pendingMsg;
                 pendingMsg = null;
                 writing = true;
-                const buf = new Uint8Array(str.length);
-                for (let i = 0; i < str.length; i++) {
-                    buf[i] = str.charCodeAt(i) & 0xFF;
+                const utf8 = unescape(encodeURIComponent(str));
+                const buf = new Uint8Array(utf8.length);
+                for (let i = 0; i < utf8.length; i++) {
+                    buf[i] = utf8.charCodeAt(i) & 0xFF;
                 }
                 bridgeOut.write(buf.buffer).then(() => {
                     writing = false;
@@ -534,7 +468,7 @@ waitForIl2CppReady((base) => {
             }
 
             function r4(v) {
-                return Math.round(v * 10000) / 10000;
+                return Math.round(v * 1000) / 1000;
             }
 
             let colliderKlass = null;
@@ -607,6 +541,11 @@ waitForIl2CppReady((base) => {
                 return size;
             }
 
+            const gatherMetaCache = new Map();
+            const supplyMetaCache = new Map();
+            const itemMetaCache = new Map();
+
+            let lockedAim = null; // { key, ptr, kind, isPlayer, yOff, info }
             let bestAimTarget = null;
             let bestAimTime = 0;
             let lastScan = 0;
@@ -614,6 +553,7 @@ waitForIl2CppReady((base) => {
             let lastCamKey = "";
             let lastSentFov = -1;
             let lastSentHud = "";
+            let lastHudSendTime = 0;
 
             function clearAllTracked() {
                 players.clear();
@@ -623,61 +563,261 @@ waitForIl2CppReady((base) => {
                 turrets.clear();
                 anchors.clear();
                 monsterSizeCache.clear();
+                gatherMetaCache.clear();
+                supplyMetaCache.clear();
+                itemMetaCache.clear();
+                lockedAim = null;
                 bestAimTarget = null;
                 scanStep = 0;
                 lastSentFov = -1;
                 lastSentHud = "";
             }
 
+            function computeLiveAimAngles(camCtrl) {
+                if (!CONFIG.AIM_ASSIST || !lockedAim) return bestAimTarget;
+                try {
+                    const cam = getMainCam();
+                    if (cam.isNull()) return bestAimTarget;
+                    const cp = getWorldPos(cam);
+                    if (!cp) return bestAimTarget;
+                    let tx, ty, tz;
+                    let foundBone = false;
+                    if (lockedAim.isPlayer && lockedAim.info && !lockedAim.info.isNull()) {
+                        try {
+                            const rm = lockedAim.info.add(0x1F0).readPointer();
+                            if (!rm.isNull()) {
+                                let am = rm.add(0x98).readPointer();
+                                if (am.isNull()) {
+                                    const mon = rm.add(0xA0).readPointer();
+                                    if (!mon.isNull()) am = mon.add(0x1E8).readPointer();
+                                }
+                                if (!am.isNull()) {
+                                    const bTr = getBoneTransform(am, 8);
+                                    if (!bTr.isNull()) {
+                                        getPosInjected(bTr, tmpVec);
+                                        tx = tmpVec.readFloat();
+                                        ty = tmpVec.add(4).readFloat();
+                                        tz = tmpVec.add(8).readFloat();
+                                        foundBone = true;
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                    }
+                    if (!foundBone) {
+                        const tp = getWorldPos(lockedAim.ptr);
+                        if (!tp) return bestAimTarget;
+                        tx = tp.x;
+                        ty = tp.y + lockedAim.yOff;
+                        tz = tp.z;
+                    }
+                    const dx = tx - cp.x;
+                    const dy = ty - cp.y;
+                    const dz = tz - cp.z;
+                    const hDist = Math.sqrt(dx * dx + dz * dz);
+                    if (hDist > 0.05) {
+                        return {
+                            yaw: Math.atan2(dx, dz) * 57.2957795,
+                            pitch: -Math.atan2(dy, hDist) * 57.2957795
+                        };
+                    }
+                } catch (_) {}
+                return bestAimTarget;
+            }
+
+            function applyAimToCamera(cc) {
+                if (!CONFIG.AIM_ASSIST || !cc || cc.isNull()) return;
+                if (Date.now() - bestAimTime > 150) return;
+                const aim = computeLiveAimAngles(cc);
+                if (!aim) return;
+                try {
+                    const sm = Math.max(0.05, Math.min(1.0, CONFIG.AIM_SMOOTH));
+                    const insta = sm >= 0.90;
+                    if (insta) {
+                        // Zero out CameraHandler touch delta so sensitive camera swipe doesn't pull aim off target
+                        const ch = cc.add(0x2C8).readPointer();
+                        if (!ch.isNull()) {
+                            ch.add(0x20).writeFloat(0.0);
+                            ch.add(0x24).writeFloat(0.0);
+                        }
+                        cc.add(0x154).writeFloat(aim.pitch);
+                        cc.add(0x158).writeFloat(aim.yaw);
+                    } else {
+                        const curPitch = cc.add(0x154).readFloat();
+                        const curYaw = cc.add(0x158).readFloat();
+                        let dYaw = aim.yaw - curYaw;
+                        while (dYaw > 180) dYaw -= 360;
+                        while (dYaw < -180) dYaw += 360;
+                        const dPitch = aim.pitch - curPitch;
+                        cc.add(0x154).writeFloat(curPitch + dPitch * sm);
+                        cc.add(0x158).writeFloat(curYaw + dYaw * sm);
+                    }
+                } catch (_) {}
+            }
+
+            const tpVec = Memory.alloc(12);
+
+            function getLocalCtrlSafe() {
+                for (const [k, item] of players.entries()) {
+                    try {
+                        const info = item.ptr.add(0x20).readPointer();
+                        if (!info.isNull() && isLocalPlayerFn(info) !== 0) return item.ptr;
+                    } catch (_) {}
+                }
+                return null;
+            }
+
+            function executeTeleport(cc, x, y, z, label) {
+                try {
+                    const localCtrl = getLocalCtrlSafe();
+                    if (localCtrl) {
+                        const tr = getTransform(localCtrl);
+                        if (!tr.isNull()) {
+                            tpVec.writeFloat(x);
+                            tpVec.add(4).writeFloat(y);
+                            tpVec.add(8).writeFloat(z);
+                            setPosInjected(tr, tpVec);
+                        }
+                    }
+                    if (cc && !cc.isNull()) {
+                        const rcc = cc.add(0x308).readPointer();
+                        if (!rcc.isNull()) {
+                            try { rccSetPos(rcc, x, y, z); } catch (_) {}
+                            try { rccTeleport(rcc, x, y, z); } catch (_) {}
+                        }
+                    }
+                    const msg = "[LastIsle TP] " + label + " -> (" + Math.round(x) + ", " + Math.round(y) + ", " + Math.round(z) + ")";
+                    console.log(msg);
+                    sendLine("LOG:" + msg + "\n");
+                    return true;
+                } catch (e) {
+                    console.log("[LastIsle TP ERR] " + e.message);
+                    return false;
+                }
+            }
+
+            function processPendingTeleports(cc) {
+                if (!pendingTpCmd || !cc || cc.isNull()) return;
+                const cmd = pendingTpCmd;
+                pendingTpCmd = null;
+                const localCtrl = getLocalCtrlSafe();
+                if (!localCtrl) {
+                    sendLine("LOG:[LastIsle TP] Local player belum siap!\n");
+                    return;
+                }
+                const lPos = getWorldPos(localCtrl);
+                if (!lPos) return;
+
+                if (cmd === "TP_FORWARD") {
+                    const pitchRad = cc.add(0x154).readFloat() * 0.01745329;
+                    const yawRad = cc.add(0x158).readFloat() * 0.01745329;
+                    const cp = Math.cos(pitchRad);
+                    const fx = Math.sin(yawRad) * cp;
+                    const fy = -Math.sin(pitchRad);
+                    const fz = Math.cos(yawRad) * cp;
+                    const d = Math.max(1.0, CONFIG.TP_DISTANCE);
+                    executeTeleport(cc, lPos.x + fx * d, lPos.y + fy * d + 0.8, lPos.z + fz * d, "Forward " + Math.round(d) + "m");
+                } else if (cmd === "TP_TARGET") {
+                    let bestPos = null;
+                    let bestD = Infinity;
+                    let bestName = "Target";
+                    for (const [k, item] of players.entries()) {
+                        try {
+                            const info = item.ptr.add(0x20).readPointer();
+                            if (info.isNull() || isLocalPlayerFn(info) !== 0 || playerIsAlive(info) === 0) continue;
+                            const p = getWorldPos(item.ptr);
+                            if (!p) continue;
+                            const d = Math.hypot(p.x - lPos.x, p.y - lPos.y, p.z - lPos.z);
+                            if (d < bestD) { bestD = d; bestPos = p; bestName = "Player"; }
+                        } catch (_) {}
+                    }
+                    if (!bestPos) {
+                        for (const [k, item] of monsters.entries()) {
+                            try {
+                                if (monsterIsAlive(item.ptr) === 0) continue;
+                                const p = getWorldPos(item.ptr);
+                                if (!p) continue;
+                                const d = Math.hypot(p.x - lPos.x, p.y - lPos.y, p.z - lPos.z);
+                                if (d < bestD) { bestD = d; bestPos = p; bestName = "Monster"; }
+                            } catch (_) {}
+                        }
+                    }
+                    if (bestPos) {
+                        executeTeleport(cc, bestPos.x, bestPos.y + 0.6, bestPos.z - 1.5, "To " + bestName);
+                    } else {
+                        sendLine("LOG:[LastIsle TP] Tidak ada target ditemukan!\n");
+                    }
+                } else if (cmd === "TP_LOOT") {
+                    let bestPos = null;
+                    let bestD = Infinity;
+                    for (const [k, item] of loots.entries()) {
+                        try {
+                            if ((item.kind === "supply" || item.kind === "invisible") && supplyIsEmpty(item.ptr) !== 0) continue;
+                            const p = getWorldPos(item.ptr);
+                            if (!p) continue;
+                            const d = Math.hypot(p.x - lPos.x, p.y - lPos.y, p.z - lPos.z);
+                            if (d < bestD) { bestD = d; bestPos = p; }
+                        } catch (_) {}
+                    }
+                    if (bestPos) {
+                        executeTeleport(cc, bestPos.x, bestPos.y + 0.8, bestPos.z, "To Loot");
+                    } else {
+                        sendLine("LOG:[LastIsle TP] Tidak ada loot ditemukan!\n");
+                    }
+                }
+            }
+
             Interceptor.attach(base.add(0x1EBC254), { // CameraController.UpdateInput(float frameTime) - Unity Main Thread
                 onEnter(args) {
                     this.camCtrl = args[0];
                     try {
-                        if (scanStep < 10) {
+                        processPendingTeleports(this.camCtrl);
+                        if (scanStep < 13) {
                             const now = Date.now();
-                            if (now - lastScan > 600) {
+                            if (now - lastScan > 450) {
                                 lastScan = now;
                                 const step = scanStep++;
                                 if (step === 0 && (CONFIG.ESP_PLAYER || CONFIG.AIM_ASSIST)) scanTypeIntoMap("ClientPlayerCtrl", players, "player", 64);
                                 else if (step === 1 && CONFIG.ESP_GATHER) scanTypeIntoMap("CollectObject", gathers, "gather", 100);
                                 else if (step === 2 && (CONFIG.ESP_MONSTER || CONFIG.AIM_TARGET_MONSTER)) scanTypeIntoMap("Monster", monsters, "monster", 64);
                                 else if (step === 3 && CONFIG.ESP_LOOT) scanTypeIntoMap("AirDropBox", loots, "airdrop", 32);
-                                else if (step === 4 && CONFIG.ESP_LOOT) scanTypeIntoMap("SupplyBoxCtrl", loots, "supply", 64);
-                                else if (step === 5 && CONFIG.ESP_LOOT) scanTypeIntoMap("RandomItemBoxCtrl", loots, "randombox", 64);
-                                else if (step === 6 && CONFIG.ESP_DEFENSE) scanTypeIntoMap("SentryGunsLogic", turrets, "sentry", 32);
-                                else if (step === 7 && CONFIG.ESP_DEFENSE) scanTypeIntoMap("AutoWeaponLogic", turrets, "autoweapon", 48);
-                                else if (step === 8 && CONFIG.ESP_DEFENSE) scanTypeIntoMap("AutoTrapLogic", turrets, "trap", 48);
-                                else if (step === 9 && CONFIG.ESP_ANCHOR) scanTypeIntoMap("OccupyBuildingObject", anchors, "anchor", 32);
+                                else if (step === 4 && CONFIG.ESP_LOOT) scanTypeIntoMap("SupplyBoxCtrl", loots, "supply", 100);
+                                else if (step === 5 && CONFIG.ESP_LOOT) scanTypeIntoMap("InvisibleDropItemBoxCtrl", loots, "invisible", 64);
+                                else if (step === 6 && CONFIG.ESP_LOOT) scanTypeIntoMap("RandomItemBoxCtrl", loots, "randombox", 64);
+                                else if (step === 7 && CONFIG.ESP_LOOT) scanTypeIntoMap("CommonDropInventoryCtrl", loots, "dropbag", 64);
+                                else if (step === 8 && CONFIG.ESP_LOOT) scanTypeIntoMap("Opsive.ThirdPersonController.ItemPickup", loots, "item", 100);
+                                else if (step === 9 && CONFIG.ESP_DEFENSE) scanTypeIntoMap("SentryGunsLogic", turrets, "sentry", 32);
+                                else if (step === 10 && CONFIG.ESP_DEFENSE) scanTypeIntoMap("AutoWeaponLogic", turrets, "autoweapon", 48);
+                                else if (step === 11 && CONFIG.ESP_DEFENSE) scanTypeIntoMap("AutoTrapLogic", turrets, "trap", 48);
+                                else if (step === 12 && CONFIG.ESP_ANCHOR) scanTypeIntoMap("OccupyBuildingObject", anchors, "anchor", 32);
                             }
+                        }
+                        const tickNow = Date.now();
+                        if (tickNow - lastEspTick >= 16) {
+                            lastEspTick = tickNow;
+                            tickEspAndAim(tickNow);
                         }
                     } catch (_) {}
                 },
                 onLeave() {
-                    if (!CONFIG.AIM_ASSIST || !bestAimTarget) return;
-                    if (Date.now() - bestAimTime > 150) return;
-                    try {
-                        const cc = this.camCtrl;
-                        if (!cc || cc.isNull()) return;
-                        const curPitch = cc.add(0x154).readFloat();
-                        const curYaw = cc.add(0x158).readFloat();
-                        let dYaw = bestAimTarget.yaw - curYaw;
-                        while (dYaw > 180) dYaw -= 360;
-                        while (dYaw < -180) dYaw += 360;
-                        const dPitch = bestAimTarget.pitch - curPitch;
-                        const sm = Math.max(0.05, Math.min(1.0, CONFIG.AIM_SMOOTH));
-                        cc.add(0x154).writeFloat(curPitch + dPitch * sm);
-                        cc.add(0x158).writeFloat(curYaw + dYaw * sm);
-                    } catch (_) {}
+                    applyAimToCamera(this.camCtrl);
+                }
+            });
+
+            Interceptor.attach(base.add(0x1EBC414), { // CameraController.Rotate(float frameTime) - Final rotation step
+                onEnter(args) {
+                    applyAimToCamera(args[0]);
                 }
             });
 
             ensureBridge();
             let lastErrLog = 0;
             let lastCountLog = 0;
+            let lastEspTick = 0;
+            let lastNonEmptyEspTime = 0;
+
             setInterval(() => {
                 try {
-                    ensureIl2cppThread();
-                    const now = Date.now();
                     const cam = getMainCam();
                     if (cam.isNull()) {
                         if (lastCamKey !== "") {
@@ -685,8 +825,14 @@ waitForIl2CppReady((base) => {
                             clearAllTracked();
                         }
                         sendLine("HUD:Loading Map...\nFOV:0\nESP:[]\n");
-                        return;
                     }
+                } catch (_) {}
+            }, 300);
+
+            function tickEspAndAim(now) {
+                try {
+                    const cam = getMainCam();
+                    if (cam.isNull()) return;
                     const camKey = cam.toString();
                     if (camKey !== lastCamKey) {
                         lastCamKey = camKey;
@@ -725,19 +871,24 @@ waitForIl2CppReady((base) => {
 
                     const camPos = CONFIG.AIM_ASSIST ? getWorldPos(cam) : null;
                     const fovPx = CONFIG.AIM_FOV * sh;
-                    let bestWorldDist = Infinity;
+                    const prevLockedKey = lockedAim ? lockedAim.key : null;
+                    let bestScore = Infinity;
                     let bestIsPlayer = false;
                     let frameBestAim = null;
+                    let frameBestLock = null;
 
-                    function considerAimTarget(tx, ty, tz, scrX, scrY, dist, isPlayer) {
+                    function considerAimTarget(tx, ty, tz, scrX, scrY, dist, isPlayer, lockInfo) {
                         if (!CONFIG.AIM_ASSIST || !camPos) return;
                         if (dist >= 0 && dist > CONFIG.AIM_MAX_DISTANCE) return;
                         const sd = Math.hypot(scrX - sw * 0.5, scrY - sh * 0.5);
-                        if (sd > fovPx) return;
+                        const isSticky = (prevLockedKey && lockInfo && lockInfo.key === prevLockedKey);
+                        const maxFov = isSticky ? (fovPx * 1.85) : fovPx;
+                        if (sd > maxFov) return;
                         if (bestIsPlayer && !isPlayer) return; // Player selalu prioritas di atas Monster
-                        const wDist = dist >= 0 ? dist : 9999;
-                        if ((!bestIsPlayer && isPlayer) || wDist < bestWorldDist) {
-                            bestWorldDist = wDist;
+                        // Sticky bonus keeps current locked target from slipping due to sensitive camera movement
+                        const wDist = (dist >= 0 ? dist : 9999) * (isSticky ? 0.45 : 1.0);
+                        if ((!bestIsPlayer && isPlayer) || wDist < bestScore) {
+                            bestScore = wDist;
                             if (isPlayer) bestIsPlayer = true;
                             const dx = tx - camPos.x;
                             const dy = ty - camPos.y;
@@ -748,6 +899,7 @@ waitForIl2CppReady((base) => {
                                     yaw: Math.atan2(dx, dz) * 57.2957795,
                                     pitch: -Math.atan2(dy, hDist) * 57.2957795
                                 };
+                                frameBestLock = lockInfo || null;
                             }
                         }
                     }
@@ -804,7 +956,11 @@ waitForIl2CppReady((base) => {
                                     } catch (_) {}
 
                                     const aimScr = w2s(cam, aimX, aimY, aimZ, sw, sh);
-                                    if (aimScr) considerAimTarget(aimX, aimY, aimZ, aimScr.x, aimScr.y, dist, true);
+                                    if (aimScr) {
+                                        considerAimTarget(aimX, aimY, aimZ, aimScr.x, aimScr.y, dist, true, {
+                                            key: k, ptr: ctrl, isPlayer: true, yOff: 1.05, info: info
+                                        });
+                                    }
                                 }
 
                                 if (!CONFIG.ESP_PLAYER || dist > CONFIG.ESP_MAX_DISTANCE) continue;
@@ -844,9 +1000,7 @@ waitForIl2CppReady((base) => {
                                     if (bones) entry.bones = bones;
                                 }
                                 esp.push(entry);
-                            } catch (_) {
-                                players.delete(k);
-                            }
+                            } catch (_) {}
                         }
                     }
 
@@ -864,18 +1018,23 @@ waitForIl2CppReady((base) => {
                                 if (!feet || !top) continue;
                                 const bh = Math.max(18, Math.abs(feet.y - top.y));
                                 const bw = bh * 0.85;
-                                let name = readIl2cppStr(collectGetTitle(obj));
-                                const prefab = readIl2cppStr(obj.add(0x98).readPointer());
-                                if (!name) name = prefab;
-                                if (!name) name = "Gather";
-                                let isMine = false;
-                                try { isMine = obj.add(0x100).readU8() === 1; } catch (_) {}
-                                const low = (name + " " + prefab).toLowerCase();
-                                if (!isMine && (low.indexOf("stone") !== -1 || low.indexOf("iron") !== -1 || low.indexOf("sulfur") !== -1 ||
-                                    low.indexOf("ore") !== -1 || low.indexOf("mine") !== -1 || low.indexOf("batu") !== -1 ||
-                                    low.indexOf("besi") !== -1 || low.indexOf("belerang") !== -1 || low.indexOf("crystal") !== -1 ||
-                                    low.indexOf("titanium") !== -1)) {
-                                    isMine = true;
+                                let gMeta = gatherMetaCache.get(k);
+                                if (!gMeta) {
+                                    let name = readIl2cppStr(collectGetTitle(obj));
+                                    const prefab = readIl2cppStr(obj.add(0x98).readPointer());
+                                    if (!name) name = prefab;
+                                    if (!name) name = "Gather";
+                                    let isMine = false;
+                                    try { isMine = obj.add(0x100).readU8() === 1; } catch (_) {}
+                                    const low = (name + " " + prefab).toLowerCase();
+                                    if (!isMine && (low.indexOf("stone") !== -1 || low.indexOf("iron") !== -1 || low.indexOf("sulfur") !== -1 ||
+                                        low.indexOf("ore") !== -1 || low.indexOf("mine") !== -1 || low.indexOf("batu") !== -1 ||
+                                        low.indexOf("besi") !== -1 || low.indexOf("belerang") !== -1 || low.indexOf("crystal") !== -1 ||
+                                        low.indexOf("titanium") !== -1)) {
+                                        isMine = true;
+                                    }
+                                    gMeta = { name: name, isMine: isMine };
+                                    gatherMetaCache.set(k, gMeta);
                                 }
                                 const dStr = dist >= 0 ? " [" + Math.round(dist) + "m]" : "";
                                 esp.push({
@@ -884,12 +1043,10 @@ waitForIl2CppReady((base) => {
                                     y: r4(((feet.y + top.y) * 0.5) / sh),
                                     w: r4(bw / sw),
                                     h: r4(bh / sh),
-                                    label: name + dStr,
-                                    color: isMine ? "#06B6D4" : "#22C55E"
+                                    label: gMeta.name + dStr,
+                                    color: gMeta.isMine ? "#06B6D4" : "#22C55E"
                                 });
-                            } catch (_) {
-                                gathers.delete(k);
-                            }
+                            } catch (_) {}
                         }
                     }
 
@@ -920,7 +1077,9 @@ waitForIl2CppReady((base) => {
                                 const aimY = pos.y + mSize.h * 0.55;
                                 const aimScr = w2s(cam, pos.x, aimY, pos.z, sw, sh);
                                 if (aimScr && CONFIG.AIM_TARGET_MONSTER) {
-                                    considerAimTarget(pos.x, aimY, pos.z, aimScr.x, aimScr.y, dist, false);
+                                    considerAimTarget(pos.x, aimY, pos.z, aimScr.x, aimScr.y, dist, false, {
+                                        key: k, ptr: m, isPlayer: false, yOff: mSize.h * 0.55, info: null
+                                    });
                                 }
                                 if (!CONFIG.ESP_MONSTER || dist > CONFIG.ESP_MAX_DISTANCE) continue;
                                 const feet = w2s(cam, pos.x, pos.y, pos.z, sw, sh);
@@ -938,54 +1097,113 @@ waitForIl2CppReady((base) => {
                                     label: name + dStr,
                                     color: isAnimal ? "#FACC15" : "#F97316"
                                 });
-                            } catch (_) {
-                                monsters.delete(k);
-                            }
+                            } catch (_) {}
                         }
                     }
 
-                    if (CONFIG.ESP_LOOT && esp.length < 35) {
+                    if (CONFIG.ESP_LOOT && esp.length < 45) {
                         for (const [k, item] of loots.entries()) {
-                            if (esp.length >= 35) break;
+                            if (esp.length >= 45) break;
                             try {
                                 let label = "LOOT";
-                                const isDrop = item.kind === "airdrop";
-                                if (isDrop) {
+                                let color = "#38BDF8";
+                                let bw = 0.028;
+                                let bh = 0.035;
+                                let yOff = 0.5;
+                                const kind = item.kind;
+                                if (kind === "airdrop") {
                                     label = "AIRDROP";
-                                } else if (item.kind === "supply") {
+                                    color = "#A855F7";
+                                    bw = 0.045;
+                                    bh = 0.06;
+                                } else if (kind === "invisible") {
                                     if (supplyIsEmpty(item.ptr) !== 0) continue;
-                                    const boxType = readIl2cppStr(item.ptr.add(0xD8).readPointer());
-                                    const prefab = readIl2cppStr(item.ptr.add(0x1A8).readPointer());
-                                    const low = (boxType + " " + prefab).toLowerCase();
-                                    if (low.indexOf("npc") !== -1 || low.indexOf("fish") !== -1 || low.indexOf("mancing") !== -1 ||
-                                        low.indexOf("shop") !== -1 || low.indexOf("vending") !== -1 || low.indexOf("trader") !== -1 ||
-                                        low.indexOf("merchant") !== -1 || low.indexOf("quest") !== -1 || low.indexOf("portal") !== -1 ||
-                                        low.indexOf("teleport") !== -1 || low.indexOf("door") !== -1 || low.indexOf("bed") !== -1 ||
-                                        low.indexOf("sign") !== -1 || low.indexOf("board") !== -1 || low.indexOf("workbench") !== -1 ||
-                                        low.indexOf("furnace") !== -1 || low.indexOf("repair") !== -1) {
-                                        continue;
+                                    let sm = supplyMetaCache.get(k);
+                                    if (!sm) {
+                                        const bt = readIl2cppStr(item.ptr.add(0xD8).readPointer());
+                                        const pf = readIl2cppStr(item.ptr.add(0x1A8).readPointer());
+                                        sm = { label: "HIDDEN: " + (bt || pf || "BOX"), skip: false };
+                                        supplyMetaCache.set(k, sm);
                                     }
-                                    label = boxType || prefab || "SUPPLY";
+                                    label = sm.label;
+                                    color = "#F59E0B";
+                                    bw = 0.032;
+                                    bh = 0.042;
+                                } else if (kind === "supply") {
+                                    if (supplyIsEmpty(item.ptr) !== 0) continue;
+                                    let sm = supplyMetaCache.get(k);
+                                    if (!sm) {
+                                        const boxType = readIl2cppStr(item.ptr.add(0xD8).readPointer());
+                                        const prefab = readIl2cppStr(item.ptr.add(0x1A8).readPointer());
+                                        const low = (boxType + " " + prefab).toLowerCase();
+                                        const skip = (low.indexOf("npc") !== -1 || low.indexOf("fish") !== -1 || low.indexOf("mancing") !== -1 ||
+                                            low.indexOf("shop") !== -1 || low.indexOf("vending") !== -1 || low.indexOf("trader") !== -1 ||
+                                            low.indexOf("merchant") !== -1 || low.indexOf("quest") !== -1 || low.indexOf("portal") !== -1 ||
+                                            low.indexOf("teleport") !== -1 || low.indexOf("door") !== -1 || low.indexOf("bed") !== -1 ||
+                                            low.indexOf("sign") !== -1 || low.indexOf("board") !== -1 || low.indexOf("workbench") !== -1 ||
+                                            low.indexOf("furnace") !== -1 || low.indexOf("repair") !== -1);
+                                        sm = { label: boxType || prefab || "SUPPLY BOX", skip: skip };
+                                        supplyMetaCache.set(k, sm);
+                                    }
+                                    if (sm.skip) continue;
+                                    label = sm.label;
+                                } else if (kind === "randombox") {
+                                    label = "LOOT BOX";
+                                    color = "#FBBF24";
+                                    bw = 0.032;
+                                    bh = 0.042;
+                                } else if (kind === "dropbag") {
+                                    let im = itemMetaCache.get(k);
+                                    if (!im) {
+                                        const dn = readIl2cppStr(item.ptr.add(0x20).readPointer());
+                                        im = dn || "LOOT BAG";
+                                        itemMetaCache.set(k, im);
+                                    }
+                                    label = im;
+                                    color = "#FB923C";
+                                } else if (kind === "item") {
+                                    let im = itemMetaCache.get(k);
+                                    if (!im) {
+                                        let addrName = readIl2cppStr(item.ptr.add(0x150).readPointer());
+                                        if (addrName) {
+                                            const slash = addrName.lastIndexOf("/");
+                                            if (slash >= 0) addrName = addrName.substring(slash + 1);
+                                            const dot = addrName.lastIndexOf(".");
+                                            if (dot > 0) addrName = addrName.substring(0, dot);
+                                        }
+                                        if (!addrName) {
+                                            let invId = 0;
+                                            try { invId = item.ptr.add(0xBC).readS32(); } catch (_) {}
+                                            addrName = invId > 0 ? ("ITEM #" + invId) : "ITEM";
+                                        }
+                                        let cnt = 1;
+                                        try { cnt = item.ptr.add(0xB4).readS32(); } catch (_) {}
+                                        im = cnt > 1 ? (addrName + " x" + cnt) : addrName;
+                                        itemMetaCache.set(k, im);
+                                    }
+                                    label = im;
+                                    color = "#34D399";
+                                    bw = 0.022;
+                                    bh = 0.028;
+                                    yOff = 0.25;
                                 }
                                 const pos = getWorldPos(item.ptr);
                                 if (!pos) continue;
                                 const dist = distToLocal(pos);
                                 if (dist > CONFIG.ESP_MAX_DISTANCE) continue;
-                                const scr = w2s(cam, pos.x, pos.y + 0.6, pos.z, sw, sh);
+                                const scr = w2s(cam, pos.x, pos.y + yOff, pos.z, sw, sh);
                                 if (!scr) continue;
                                 const dStr = dist >= 0 ? " [" + Math.round(dist) + "m]" : "";
                                 esp.push({
                                     norm: true,
                                     x: r4(scr.x / sw),
                                     y: r4(scr.y / sh),
-                                    w: isDrop ? 0.045 : 0.028,
-                                    h: isDrop ? 0.06 : 0.035,
+                                    w: bw,
+                                    h: bh,
                                     label: label + dStr,
-                                    color: isDrop ? "#A855F7" : "#38BDF8"
+                                    color: color
                                 });
-                            } catch (_) {
-                                loots.delete(k);
-                            }
+                            } catch (_) {}
                         }
                     }
 
@@ -1013,9 +1231,7 @@ waitForIl2CppReady((base) => {
                                     label: (isOwn ? "ANCHOR (Team)" : "ANCHOR") + dStr,
                                     color: isOwn ? "#22C55E" : "#EC4899"
                                 });
-                            } catch (_) {
-                                anchors.delete(k);
-                            }
+                            } catch (_) {}
                         }
                     }
 
@@ -1035,7 +1251,9 @@ waitForIl2CppReady((base) => {
                                         else if (item.kind === "trap") defTeam = item.ptr.add(0xA8).readS32();
                                     } catch (_) {}
                                     if (!(localTeamId > 0 && defTeam === localTeamId)) {
-                                        considerAimTarget(pos.x, pos.y + 0.9, pos.z, scr.x, scr.y, dist, false);
+                                        considerAimTarget(pos.x, pos.y + 0.9, pos.z, scr.x, scr.y, dist, false, {
+                                            key: k, ptr: item.ptr, isPlayer: false, yOff: 0.9, info: null
+                                        });
                                     }
                                 }
                                 if (!CONFIG.ESP_DEFENSE || esp.length >= 35 || dist > CONFIG.ESP_MAX_DISTANCE) continue;
@@ -1051,14 +1269,18 @@ waitForIl2CppReady((base) => {
                                     label: lbl + dStr,
                                     color: clr
                                 });
-                            } catch (_) {
-                                turrets.delete(k);
-                            }
+                            } catch (_) {}
                         }
                     }
 
-                    bestAimTarget = frameBestAim;
-                    if (frameBestAim) bestAimTime = now;
+                    if (frameBestLock && frameBestAim) {
+                        lockedAim = frameBestLock;
+                        bestAimTarget = frameBestAim;
+                        bestAimTime = now;
+                    } else if (now - bestAimTime > 120) {
+                        lockedAim = null;
+                        bestAimTarget = null;
+                    }
 
                     const curFov = CONFIG.AIM_ASSIST ? CONFIG.AIM_FOV : 0.15;
                     const curHud = "P:" + players.size + " G:" + gathers.size + " M:" + monsters.size + " L:" + loots.size + " A:" + anchors.size + " D:" + turrets.size + " | W2S:" + esp.length;
@@ -1067,12 +1289,18 @@ waitForIl2CppReady((base) => {
                         lastSentFov = curFov;
                         pkt += "FOV:" + curFov + "\n";
                     }
-                    if (curHud !== lastSentHud) {
+                    if (curHud !== lastSentHud && (now - lastHudSendTime > 150)) {
                         lastSentHud = curHud;
+                        lastHudSendTime = now;
                         pkt += "HUD:" + curHud + "\n";
                     }
-                    pkt += "ESP:" + JSON.stringify(esp) + "\n";
-                    sendLine(pkt);
+                    if (esp.length > 0) {
+                        lastNonEmptyEspTime = now;
+                        pkt += "ESP:" + JSON.stringify(esp) + "\n";
+                    } else if (now - lastNonEmptyEspTime > 120) {
+                        pkt += "ESP:[]\n";
+                    }
+                    if (pkt.length > 0) sendLine(pkt);
                     if (now - lastCountLog > 2500) {
                         lastCountLog = now;
                         console.log("[LastIsle ESP] " + curHud);
@@ -1084,7 +1312,7 @@ waitForIl2CppReady((base) => {
                         console.log("[LastIsle ESP ERR] " + (e.stack || e.message));
                     }
                 }
-            }, 45);
+            }
         });
     }
 });

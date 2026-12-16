@@ -38,11 +38,9 @@
       "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/lastisle_kitty.json",
       "features": [
         "KittyMemory + And64InlineHook (No Frida)",
-        "No Recoil & No Spread",
-        "Fast Reload & Interrupt Reload",
-        "Unlimited Durability",
-        "Fast Gather & No Fall Damage",
-        "Move Speed Multiplier (Slider)"
+        "ESP Player, Monster & Gather (WorldToScreen)",
+        "Teleport Forward (Slider Distance)",
+        "Teleport to Closest Target"
       ]
     },
     {
