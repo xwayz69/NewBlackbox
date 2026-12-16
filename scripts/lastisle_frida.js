@@ -204,7 +204,17 @@ waitForIl2CppReady((base) => {
             patchRetBool(base.add(0x1CB87DC), true); // CheckForMultiCollisionCondition.CheckCondition
             patchRetBool(base.add(0x1CB7F00), true); // CheckForGroundCondition.CheckCondition
             patchRetBool(base.add(0x1CBAA24), true); // CheckForTerrainCondition.CheckCondition
-            patchRetBool(base.add(0x26FD274), true); // BuildingGroup.CheckBuildingInsideIslandBox
+            patchRetBool(base.add(0x26FD274), true);  // BuildingGroup.CheckBuildingInsideIslandBox
+            patchRetBool(base.add(0x26FAF10), true);  // BuildingGroup.CheckBuildingHeight
+            patchRetBool(base.add(0x1C9B270), true);  // BaseBuilding.CheckFreePlaceConditions
+            patchRetBool(base.add(0x1C954AC), true);  // BaseBuilding.CheckTerrainHeight
+            patchRetBool(base.add(0x1C9C770), true);  // BaseBuilding.CheckCollisionCondition
+            patchRetBool(base.add(0x1C990BC), false); // BaseBuilding.CheckCollision (false = no collision)
+            patchRetBool(base.add(0x1C98DDC), false); // BaseBuilding.CheckCastLedge (false = allow floating)
+            patchRetBool(base.add(0x1CB5240), true);  // CheckForBuildingCondition.CheckCondition
+            patchRetBool(base.add(0x1CB5C84), true);  // CheckForCeilingCondition.CheckCondition
+            patchRetBool(base.add(0x1CBA19C), true);  // CheckForRoofCondition.CheckCondition
+            patchRetBool(base.add(0x1CBB4BC), true);  // TerrainModificationCondition.CheckCondition
         });
     }
 
@@ -921,7 +931,7 @@ waitForIl2CppReady((base) => {
                                 }
                             } catch (_) {}
                         }
-                        if (scanStep < 13) {
+                        if (scanStep < 15) {
                             const now = Date.now();
                             if (now - lastScan > 450) {
                                 lastScan = now;
@@ -930,7 +940,9 @@ waitForIl2CppReady((base) => {
                                 else if (step === 1 && CONFIG.ESP_GATHER) scanTypeIntoMap("CollectObject", gathers, "gather", 100);
                                 else if (step === 2 && (CONFIG.ESP_MONSTER || CONFIG.AIM_TARGET_MONSTER)) scanTypeIntoMap("Monster", monsters, "monster", 64);
                                 else if (step === 3 && CONFIG.ESP_LOOT) scanTypeIntoMap("AirDropBox", loots, "airdrop", 32);
-                                else if (step === 4 && CONFIG.ESP_LOOT) scanTypeIntoMap("SupplyBoxCtrl", loots, "supply", 100);
+                                else if (step === 4 && CONFIG.ESP_LOOT) scanTypeIntoMap("SupplyBoxCtrl", loots, "supply", 200);
+                                else if (step === 13 && CONFIG.ESP_LOOT) scanTypeIntoMap("AutoOpenSupplyBoxCtrl", loots, "storagebox", 120);
+                                else if (step === 14 && CONFIG.ESP_LOOT) scanTypeIntoMap("RefCommonBoxCtrl", loots, "storagebox", 120);
                                 else if (step === 5 && CONFIG.ESP_LOOT) scanTypeIntoMap("InvisibleDropItemBoxCtrl", loots, "invisible", 64);
                                 else if (step === 6 && CONFIG.ESP_LOOT) scanTypeIntoMap("RandomItemBoxCtrl", loots, "randombox", 64);
                                 else if (step === 7 && CONFIG.ESP_LOOT) scanTypeIntoMap("CommonDropInventoryCtrl", loots, "dropbag", 64);
@@ -1294,6 +1306,11 @@ waitForIl2CppReady((base) => {
                                     }
                                     if (sm.skip) continue;
                                     label = sm.label;
+                                } else if (kind === "storagebox") {
+                                    label = "STORAGE BOX";
+                                    color = "#38BDF8";
+                                    bw = 0.032;
+                                    bh = 0.042;
                                 } else if (kind === "randombox") {
                                     label = "LOOT BOX";
                                     color = "#FBBF24";
@@ -1445,6 +1462,7 @@ waitForIl2CppReady((base) => {
                                 let lname = "LootBox";
                                 if (item.kind === "airdrop") lname = "AirDrop";
                                 else if (item.kind === "supply") lname = (sm && sm.label) ? sm.label : "SupplyBox";
+                                else if (item.kind === "storagebox") lname = "StorageBox";
                                 else if (item.kind === "randombox") lname = "RandomBox";
                                 else if (item.kind === "invisible") lname = "HiddenBox";
                                 else if (item.kind === "dropbag") lname = itemMetaCache.get(k) || "DropBag";
@@ -1453,7 +1471,7 @@ waitForIl2CppReady((base) => {
                             } catch (_) {}
                         }
                         lootArr.sort((a, b) => a.dist - b.dist);
-                        if (lootArr.length > 25) lootArr.length = 25;
+                        if (lootArr.length > 40) lootArr.length = 40;
                         const lootsStr = lootArr.map(l =>
                             l.name + "|" + l.x.toFixed(2) + "|" + l.y.toFixed(2) + "|" + l.z.toFixed(2) + "|" + Math.round(l.dist)
                         ).join(";");

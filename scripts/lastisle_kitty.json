@@ -213,6 +213,62 @@
       "offset": "0x1CB7F00",
       "value": 1,
       "enabled": false
+    },
+    {
+      "id": "place_everywhere_multicol",
+      "label": "Place Everywhere (Ignore Multi-Collision)",
+      "type": "hook_ret_bool",
+      "offset": "0x1CB87DC",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_terrain",
+      "label": "Place Everywhere (Ignore Terrain)",
+      "type": "hook_ret_bool",
+      "offset": "0x1CBAA24",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_bldg_cond",
+      "label": "Place Everywhere (Ignore Building Cond)",
+      "type": "hook_ret_bool",
+      "offset": "0x1CB5240",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_free",
+      "label": "Place Everywhere (Free Place Conds)",
+      "type": "hook_ret_bool",
+      "offset": "0x1C9B270",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_chkcol",
+      "label": "Place Everywhere (No Collision Check)",
+      "type": "hook_ret_bool",
+      "offset": "0x1C990BC",
+      "value": 0,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_ledge",
+      "label": "Place Everywhere (Allow Floating/Ledge)",
+      "type": "hook_ret_bool",
+      "offset": "0x1C98DDC",
+      "value": 0,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_height",
+      "label": "Place Everywhere (Ignore Height/Terrain)",
+      "type": "hook_ret_bool",
+      "offset": "0x1C954AC",
+      "value": 1,
+      "enabled": false
     }
   ]
 }

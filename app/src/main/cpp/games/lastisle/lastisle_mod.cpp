@@ -220,7 +220,7 @@ void ProcessPendingTeleports(uintptr_t base, void* il2cppHandle, void* cc) {
                 if (core::IsValidPtr(mArr)) {
                     uint32_t len = 0;
                     core::SafeRead((uintptr_t)mArr + 0x18, len);
-                    if (len > 48) len = 48;
+                    if (len > 128) len = 128;
                     for (uint32_t i = 0; i < len; ++i) {
                         void* m = nullptr;
                         if (!core::SafeRead((uintptr_t)mArr + 0x20 + i * sizeof(void*), m) ||
@@ -256,6 +256,8 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     static void* typeRandomBox = nullptr;
     static void* typeInvisBox = nullptr;
     static void* typeDropBag = nullptr;
+    static void* typeAutoBox = nullptr;
+    static void* typeRefBox = nullptr;
     static int tickCount = 0;
 
     if (!typePlayer)    typePlayer    = core::FindCSharpSystemType(base, il2cppHandle, "ClientPlayerCtrl");
@@ -266,6 +268,8 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     if (!typeRandomBox) typeRandomBox = core::FindCSharpSystemType(base, il2cppHandle, "RandomItemBoxCtrl");
     if (!typeInvisBox)  typeInvisBox  = core::FindCSharpSystemType(base, il2cppHandle, "InvisibleDropItemBoxCtrl");
     if (!typeDropBag)   typeDropBag   = core::FindCSharpSystemType(base, il2cppHandle, "CommonDropInventoryCtrl");
+    if (!typeAutoBox)   typeAutoBox   = core::FindCSharpSystemType(base, il2cppHandle, "AutoOpenSupplyBoxCtrl");
+    if (!typeRefBox)    typeRefBox    = core::FindCSharpSystemType(base, il2cppHandle, "RefCommonBoxCtrl");
 
     typedef void (*W2SFn)(void*, const core::Vec3*, int, core::Vec3*);
     typedef int (*GetIntCamFn)(void*);
@@ -425,7 +429,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
             void* arr = findObjs(typeCollect);
             if (arr) {
                 uint32_t len = *(uint32_t*)((uintptr_t)arr + 0x18);
-                if (len > 48) len = 48;
+                if (len > 128) len = 128;
                 for (uint32_t i = 0; i < len; ++i) {
                     void* c = *(void**)((uintptr_t)arr + 0x20 + i * sizeof(void*));
                     if (!c || !collectIsAlive(c)) continue;
@@ -460,7 +464,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                 if (!core::IsValidPtr(arr)) return;
                 uint32_t len = 0;
                 core::SafeRead((uintptr_t)arr + 0x18, len);
-                if (len > 48) len = 48;
+                if (len > 128) len = 128;
                 for (uint32_t i = 0; i < len; ++i) {
                     void* obj = nullptr;
                     if (!core::SafeRead((uintptr_t)arr + 0x20 + i * sizeof(void*), obj) || !core::IsValidPtr(obj)) continue;
@@ -476,14 +480,16 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                     }
                 }
             };
-            scanLootType(typeAirDrop,   "AirDrop",    false);
+            scanLootType(typeAirDrop,   "AirDrop",         false);
             scanLootType(typeSupply,    "ItemBox/Storage", false);
-            scanLootType(typeRandomBox, "RandomLoot", false);
-            scanLootType(typeInvisBox,  "HiddenBox",  false);
-            scanLootType(typeDropBag,   "DropBag",    false);
+            scanLootType(typeRandomBox, "RandomLoot",      false);
+            scanLootType(typeAutoBox,   "StorageBox",      false);
+            scanLootType(typeRefBox,    "StorageBox",      false);
+            scanLootType(typeInvisBox,  "HiddenBox",       false);
+            scanLootType(typeDropBag,   "DropBag",         false);
             std::sort(cachedLoots.begin(), cachedLoots.end(),
                       [](const LootCacheItem& a, const LootCacheItem& b) { return a.dist < b.dist; });
-            if (cachedLoots.size() > 25) cachedLoots.resize(25);
+            if (cachedLoots.size() > 40) cachedLoots.resize(40);
         }
         for (const auto& l : cachedLoots) {
             appendBox(nullptr, l.pos, 0.9f, l.name, "#38BDF8", false, false);
