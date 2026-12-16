@@ -73,6 +73,20 @@
         "Remove Ads & Unlock SVIP",
         "Free Shop Price"
       ]
+    },
+    {
+      "id": "luvplace",
+      "title": "LuvPlace",
+      "package": "com.hayagames.luvplace",
+      "version": "Latest",
+      "file": "luvplace_kitty.json",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/luvplace_kitty.json",
+      "features": [
+        "KittyMemory + And64InlineHook (No Frida)",
+        "Auto Fill Arrows (All Modes + Rehearsal)",
+        "Always Perfect & Pure Perfect",
+        "Royal Perfect (Toggle)"
+      ]
     }
   ]
 }

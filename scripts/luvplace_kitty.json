@@ -1,0 +1,33 @@
+{
+  "lib": "libil2cpp.so",
+  "patches": [
+    {
+      "id": "auto_fill_notes",
+      "label": "Auto Fill Arrows (All Modes + Rehearsal)",
+      "type": "luvplace_auto_fill",
+      "offset": "0x1A238B0",
+      "enabled": true
+    },
+    {
+      "id": "always_perfect",
+      "label": "Always Perfect Judgement",
+      "type": "luvplace_always_perfect",
+      "offset": "0x1A0F2D0",
+      "enabled": true
+    },
+    {
+      "id": "pure_perfect",
+      "label": "Pure Perfect",
+      "type": "luvplace_pure_perfect",
+      "offset": "0x1A0F2D0",
+      "enabled": true
+    },
+    {
+      "id": "royal_perfect",
+      "label": "Royal Perfect",
+      "type": "luvplace_royal_perfect",
+      "offset": "0x195D1D0",
+      "enabled": false
+    }
+  ]
+}
