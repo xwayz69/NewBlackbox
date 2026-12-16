@@ -158,7 +158,7 @@ public class NonRootOverlayService extends Service {
         sawVirtualProcess = false;
         bridgeConnected = false;
         if (espView != null) {
-            espView.setHudText("");
+            espView.setHudText("[Overlay] Menunggu Hook...");
             espView.setFovRadius(0f);
             espView.setEntities(new java.util.ArrayList<EspCanvasView.EspEntity>());
         }

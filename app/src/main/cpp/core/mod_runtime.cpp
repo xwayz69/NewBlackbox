@@ -96,6 +96,12 @@ void* ModWorkerThread(void*) {
     EnsureBridgeConnected();
     std::vector<CfgRule> rules = ReadConfigFile();
     std::string waitLib = rules.empty() ? "libil2cpp.so" : rules[0].lib;
+    {
+        char waitMsg[128];
+        snprintf(waitMsg, sizeof(waitMsg), "HUD:[%s] Menunggu %s (rules=%zu)...",
+                 modName, waitLib.c_str(), rules.size());
+        BridgeSendLine(waitMsg);
+    }
 
     for (int i = 0; i < 30; ++i) {
         if (IsIl2CppReady(waitLib.c_str())) break;
@@ -113,7 +119,7 @@ void* ModWorkerThread(void*) {
     snprintf(initMsg, sizeof(initMsg), "[%s] il2cppBase=0x%lx handle=%p rules=%zu",
              modName, (unsigned long)g_Il2CppBase, g_Il2CppHandle, rules.size());
     WriteDebugLog(initMsg);
-    BridgeSendLine(std::string("LOG:[NativeMod] ") + initMsg);
+    BridgeSendLine(std::string("LOG:[NativeMod] ") + initMsg + "\nHUD:" + initMsg);
 
     time_t lastMtime = 0;
     int reconnectTicks = 0;

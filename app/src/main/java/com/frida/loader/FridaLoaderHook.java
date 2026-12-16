@@ -56,7 +56,8 @@ public class FridaLoaderHook {
                 try (Socket s = new Socket()) {
                     s.connect(new InetSocketAddress("127.0.0.1", 27052), 800);
                     OutputStream os = s.getOutputStream();
-                    os.write(("LOG:" + msg + "\n").getBytes(StandardCharsets.UTF_8));
+                    String payload = "LOG:" + msg + "\nHUD:" + msg + "\n";
+                    os.write(payload.getBytes(StandardCharsets.UTF_8));
                     os.flush();
                 } catch (Throwable ignored) {
                 }
