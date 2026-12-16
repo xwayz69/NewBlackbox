@@ -108,17 +108,33 @@ class App : Application() {
                     }
                 }
 
+                private fun scheduleGadget(pkg: String?) {
+                    if (gadgetScheduled || pkg.isNullOrEmpty() || BlackBoxCore.get().isMainProcess) return
+                    if (pkg == "com.google.android.gms" || pkg == "com.android.vending") return
+                    gadgetScheduled = true
+                    Log.d("FridaLoader", "Scheduling Frida Gadget for $pkg")
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        Log.d("FridaLoader", "Loading Frida Gadget for $pkg")
+                        FridaLoaderHook.loadFridaGadget(pkg)
+                    }, 2500L)
+                }
+
+                override fun afterApplicationOnCreate(
+                    packageName: String?,
+                    processName: String?,
+                    application: android.app.Application?,
+                    userId: Int
+                ) {
+                    val pkg = packageName ?: targetPackage
+                    if (processName == null || processName == pkg || !processName.contains(":")) {
+                        scheduleGadget(pkg)
+                    }
+                }
+
                 override fun onActivityResumed(activity: Activity) {
                     syncActivityOrientation(activity)
                     val pkg = targetPackage ?: activity.packageName
-                    if (!gadgetScheduled && !pkg.isNullOrEmpty() && !BlackBoxCore.get().isMainProcess) {
-                        gadgetScheduled = true
-                        Log.d("FridaLoader", "Scheduling Frida Gadget for $pkg on first resume")
-                        Handler(Looper.getMainLooper()).postDelayed({
-                            Log.d("FridaLoader", "Loading Frida Gadget for $pkg")
-                            FridaLoaderHook.loadFridaGadget(pkg)
-                        }, 2500L)
-                    }
+                    scheduleGadget(pkg)
                 }
             })
         } catch (e: Exception) {
