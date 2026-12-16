@@ -502,6 +502,7 @@ waitForIl2CppReady((base) => {
             let writing = false;
             let pendingMsg = null;
             let pendingTpCmd = null;
+            let lastNoClipApplied = false;
             let lastConnErr = "";
             function readBridgeCommands(inp) {
                 if (!inp) return;
@@ -517,7 +518,19 @@ waitForIl2CppReady((base) => {
                         while ((nl = rxBuf.indexOf("\n")) !== -1) {
                             const line = rxBuf.substring(0, nl).trim();
                             rxBuf = rxBuf.substring(nl + 1);
-                            if (line.indexOf("CMD:") === 0) {
+                            if (line.indexOf("CMD:SET:") === 0) {
+                                const kv = line.substring(8);
+                                const eq = kv.indexOf("=");
+                                if (eq > 0) {
+                                    const k = kv.substring(0, eq).trim();
+                                    const v = kv.substring(eq + 1).trim();
+                                    if (v === "true" || v === "false") CONFIG[k] = (v === "true");
+                                    else {
+                                        const num = parseFloat(v);
+                                        if (!isNaN(num)) CONFIG[k] = num;
+                                    }
+                                }
+                            } else if (line.indexOf("CMD:") === 0) {
                                 pendingTpCmd = line.substring(4).trim();
                             }
                         }
@@ -894,14 +907,17 @@ waitForIl2CppReady((base) => {
                     this.camCtrl = args[0];
                     try {
                         processPendingTeleports(this.camCtrl);
-                        if (CONFIG.NOCLIP_WALL && this.camCtrl && !this.camCtrl.isNull()) {
+                        if (this.camCtrl && !this.camCtrl.isNull() && CONFIG.NOCLIP_WALL !== lastNoClipApplied) {
                             try {
                                 const rcc = this.camCtrl.add(0x308).readPointer();
                                 if (!rcc.isNull()) {
                                     const getCap = new NativeFunction(base.add(0x1F12734), "pointer", ["pointer"]);
                                     const setDetCol = new NativeFunction(base.add(0x3D914B0), "void", ["pointer", "int"]);
                                     const cap = getCap(rcc);
-                                    if (!cap.isNull()) setDetCol(cap, 0);
+                                    if (!cap.isNull()) {
+                                        setDetCol(cap, CONFIG.NOCLIP_WALL ? 0 : 1);
+                                        lastNoClipApplied = !!CONFIG.NOCLIP_WALL;
+                                    }
                                 }
                             } catch (_) {}
                         }
