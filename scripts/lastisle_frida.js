@@ -12,11 +12,11 @@ const CONFIG = {
     ESP_ANCHOR: true,               // Anchor / Occupy Building (Base TC)
     ESP_DEFENSE: true,              // Defense (Sentry, AutoWeapon, Trap)
     ESP_MAX_DISTANCE: 250,          // Jarak maksimal ESP (meter)
-    AIM_ASSIST: false,              // Disabled (ESP & TP only)
-    AIM_TARGET_MONSTER: false,
-    AIM_TARGET_DEFENSE: false,
-    AIM_FOV: 0.0,
-    AIM_MAX_DISTANCE: 0,
+    AIM_ASSIST: true,               // Aim Assist + Aim Lock
+    AIM_TARGET_MONSTER: true,
+    AIM_TARGET_DEFENSE: true,
+    AIM_FOV: 0.22,
+    AIM_MAX_DISTANCE: 190,
     AIM_SMOOTH: 1.0,
     TP_DISTANCE: 15.0               // Jarak Teleport maju (meter)
 };

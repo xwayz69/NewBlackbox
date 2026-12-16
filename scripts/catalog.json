@@ -39,8 +39,8 @@
       "features": [
         "KittyMemory + And64InlineHook (No Frida)",
         "ESP Player, Monster & Gather (WorldToScreen)",
-        "Teleport Forward (Slider Distance)",
-        "Teleport to Closest Target"
+        "Aim Assist, Aim Lock & FOV Circle",
+        "Teleport Forward & To Closest Target"
       ]
     },
     {

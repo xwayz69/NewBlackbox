@@ -32,6 +32,15 @@ constexpr uintptr_t OFF_PLAYER_IS_ALIVE   = 0x2CD1844;
 constexpr uintptr_t OFF_MONSTER_IS_ALIVE  = 0x296A5D8;
 constexpr uintptr_t OFF_COLLECT_IS_ALIVE  = 0x2940760;
 
+// Aim Assist & Aim Lock state
+std::atomic<bool> g_AimLockEnabled{true};
+std::atomic<bool> g_HasAimTarget{false};
+std::atomic<float> g_BestAimYaw{0.0f};
+std::atomic<float> g_BestAimPitch{0.0f};
+std::atomic<long long> g_BestAimTimeMs{0};
+void* g_LockedTargetPtr = nullptr;
+
+// Teleport state
 std::atomic<bool> g_PendingTpForward{false};
 std::atomic<bool> g_PendingTpTarget{false};
 std::atomic<float> g_TpDistance{15.0f};
@@ -85,12 +94,12 @@ void ProcessPendingTeleports(uintptr_t base, void* il2cppHandle, void* cc) {
     typedef void* (*GetTrFn)(void*);
     typedef void (*GetPosFn)(void*, core::Vec3*);
 
-    auto findObjs      = (FindObjsFn)(base + OFF_FIND_OBJECTS);
-    auto isLocalPlayer = (IsFn)(base + OFF_IS_LOCAL_PLAYER);
-    auto playerIsAlive = (IsFn)(base + OFF_PLAYER_IS_ALIVE);
+    auto findObjs       = (FindObjsFn)(base + OFF_FIND_OBJECTS);
+    auto isLocalPlayer  = (IsFn)(base + OFF_IS_LOCAL_PLAYER);
+    auto playerIsAlive  = (IsFn)(base + OFF_PLAYER_IS_ALIVE);
     auto monsterIsAlive = (IsFn)(base + OFF_MONSTER_IS_ALIVE);
-    auto getTr         = (GetTrFn)(base + OFF_GET_TRANSFORM);
-    auto getPos        = (GetPosFn)(base + OFF_GET_POSITION);
+    auto getTr          = (GetTrFn)(base + OFF_GET_TRANSFORM);
+    auto getPos         = (GetPosFn)(base + OFF_GET_POSITION);
 
     void* localPlayer = nullptr;
     core::Vec3 lPos{0, 0, 0};
@@ -230,12 +239,61 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     bool hasLocalPlayer = false;
     bool first = true;
 
-    auto appendBox = [&](const core::Vec3& pos, float heightWorld, const char* label, const char* color) {
+    const auto& esp = core::GetEspSettings();
+    bool aimOn = esp.aimAssistEnabled.load(std::memory_order_relaxed);
+    bool lockOn = g_AimLockEnabled.load(std::memory_order_relaxed);
+    float fovNorm = esp.fovRadius.load(std::memory_order_relaxed);
+    float fovPx = (fovNorm > 0.0f ? fovNorm : 0.25f) * (float)ch;
+
+    float bestWorldDist = 999999.0f;
+    bool bestIsPlayer = false;
+    bool foundAim = false;
+    float bestAimYaw = 0.0f, bestAimPitch = 0.0f;
+    void* bestTargetPtr = nullptr;
+
+    auto considerAim = [&](void* ptr, const core::Vec3& pos, float aimHeight, const core::Vec3& spFoot, bool isPlayer) {
+        if (!aimOn || spFoot.z <= 0.1f) return;
+        float scrX = spFoot.x;
+        float scrY = (float)ch - spFoot.y;
+        float sdx = scrX - (float)cw * 0.5f;
+        float sdy = scrY - (float)ch * 0.5f;
+        if (sqrtf(sdx * sdx + sdy * sdy) > fovPx) return;
+
+        float dx = pos.x - camPos.x;
+        float dy = (pos.y + aimHeight) - camPos.y;
+        float dz = pos.z - camPos.z;
+        float wDist = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (wDist > 200.0f) return;
+
+        // Aim Lock: keep tracking the previously locked target while it remains in FOV
+        bool isAlreadyLocked = lockOn && g_LockedTargetPtr != nullptr && ptr == g_LockedTargetPtr;
+        if (!isAlreadyLocked) {
+            if (lockOn && g_LockedTargetPtr != nullptr && bestTargetPtr == g_LockedTargetPtr) return;
+            if (bestIsPlayer && !isPlayer) return;
+            if (!((!bestIsPlayer && isPlayer) || wDist < bestWorldDist)) return;
+        }
+
+        float hDist = sqrtf(dx * dx + dz * dz);
+        if (hDist > 0.01f) {
+            bestWorldDist = wDist;
+            if (isPlayer) bestIsPlayer = true;
+            bestAimYaw = atan2f(dx, dz) * 57.2957795f;
+            bestAimPitch = -atan2f(dy, hDist) * 57.2957795f;
+            bestTargetPtr = ptr;
+            foundAim = true;
+        }
+    };
+
+    auto appendBox = [&](void* ptr, const core::Vec3& pos, float heightWorld, const char* label, const char* color, bool checkAim, bool isPlayer) {
         core::Vec3 spFoot{}, spHead{};
         core::Vec3 headPos{pos.x, pos.y + heightWorld, pos.z};
         w2s(cam, &pos, 2, &spFoot);
         w2s(cam, &headPos, 2, &spHead);
         if (spFoot.z <= 0.1f || spHead.z <= 0.1f) return;
+
+        if (checkAim) {
+            considerAim(ptr, pos, isPlayer ? 1.45f : 1.25f, spFoot, isPlayer);
+        }
 
         float nx = spFoot.x / (float)cw;
         float nyFoot = 1.0f - (spFoot.y / (float)ch);
@@ -276,7 +334,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                 if (!tr) continue;
                 core::Vec3 pos{};
                 getPos(tr, &pos);
-                appendBox(pos, 1.75f, "Player", "#EF4444");
+                appendBox(p, pos, 1.75f, "Player", "#EF4444", true, true);
                 pCount++;
             }
         }
@@ -294,7 +352,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                 if (!tr) continue;
                 core::Vec3 pos{};
                 getPos(tr, &pos);
-                appendBox(pos, 1.7f, "Monster", "#F59E0B");
+                appendBox(m, pos, 1.7f, "Monster", "#F59E0B", true, false);
                 mCount++;
             }
         }
@@ -320,22 +378,46 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
             }
         }
         for (const auto& pos : cachedCollects) {
-            appendBox(pos, 1.0f, "Gather", "#10B981");
+            appendBox(nullptr, pos, 1.0f, "Gather", "#10B981", false, false);
             cCount++;
         }
     } else if (!hasLocalPlayer) {
         cachedCollects.clear();
     }
 
+    if (foundAim) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+        g_LockedTargetPtr = lockOn ? bestTargetPtr : nullptr;
+        g_BestAimYaw.store(bestAimYaw, std::memory_order_relaxed);
+        g_BestAimPitch.store(bestAimPitch, std::memory_order_relaxed);
+        g_BestAimTimeMs.store(nowMs, std::memory_order_relaxed);
+        g_HasAimTarget.store(true, std::memory_order_relaxed);
+    } else {
+        g_LockedTargetPtr = nullptr;
+        g_HasAimTarget.store(false, std::memory_order_relaxed);
+    }
+
     json += "]";
     tickCount++;
 
     std::vector<std::string> batch;
+    static float lastSentFov = -1.0f;
+    float sendFov = aimOn ? fovNorm : 0.0f;
+    if (fabsf(sendFov - lastSentFov) > 0.001f || (tickCount % 30 == 0)) {
+        lastSentFov = sendFov;
+        char fovBuf[64];
+        snprintf(fovBuf, sizeof(fovBuf), "FOV:%.3f", sendFov);
+        batch.emplace_back(fovBuf);
+    }
     char hudBuf[160];
-    snprintf(hudBuf, sizeof(hudBuf), "HUD:LastIsle | P:%d M:%d G:%d | TP:%.0fm",
-             pCount, mCount, cCount, g_TpDistance.load(std::memory_order_relaxed));
+    snprintf(hudBuf, sizeof(hudBuf), "HUD:LastIsle | P:%d M:%d G:%d | Aim:%s%s | TP:%.0fm",
+             pCount, mCount, cCount,
+             aimOn ? "ON" : "OFF",
+             (aimOn && lockOn) ? "(Lock)" : "",
+             g_TpDistance.load(std::memory_order_relaxed));
     batch.emplace_back(hudBuf);
-    const auto& esp = core::GetEspSettings();
     batch.emplace_back(esp.espEnabled.load(std::memory_order_relaxed) ? ("ESP:" + json) : "ESP:[]");
     core::QueueBridgeLines(batch);
 }
@@ -343,7 +425,8 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
 void TryRunLastIsleEspOnUnityMain() {
     const auto& esp = core::GetEspSettings();
     uintptr_t il2cppBase = core::GetIl2CppBase();
-    if (!esp.espEnabled.load(std::memory_order_relaxed) || !il2cppBase) {
+    if ((!esp.espEnabled.load(std::memory_order_relaxed) &&
+         !esp.aimAssistEnabled.load(std::memory_order_relaxed)) || !il2cppBase) {
         return;
     }
 
@@ -373,6 +456,30 @@ void HookCamUpdateInput(void* self, float frameTime) {
     if (g_OrigCamUpdateInput) {
         g_OrigCamUpdateInput(self, frameTime);
     }
+    const auto& esp = core::GetEspSettings();
+    if (self && esp.aimAssistEnabled.load(std::memory_order_relaxed) &&
+        g_HasAimTarget.load(std::memory_order_relaxed)) {
+        struct timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long nowMs = (long long)ts.tv_sec * 1000LL + ts.tv_nsec / 1000000LL;
+        if (nowMs - g_BestAimTimeMs.load(std::memory_order_relaxed) <= 150) {
+            float curPitch = *(float*)((uintptr_t)self + 0x154);
+            float curYaw   = *(float*)((uintptr_t)self + 0x158);
+            float targetYaw   = g_BestAimYaw.load(std::memory_order_relaxed);
+            float targetPitch = g_BestAimPitch.load(std::memory_order_relaxed);
+            float dYaw = targetYaw - curYaw;
+            while (dYaw > 180.0f) dYaw -= 360.0f;
+            while (dYaw < -180.0f) dYaw += 360.0f;
+            float dPitch = targetPitch - curPitch;
+            float sm = g_AimLockEnabled.load(std::memory_order_relaxed)
+                ? 1.0f
+                : esp.aimSmooth.load(std::memory_order_relaxed);
+            if (sm < 0.05f) sm = 0.05f;
+            if (sm > 1.0f) sm = 1.0f;
+            *(float*)((uintptr_t)self + 0x154) = curPitch + dPitch * sm;
+            *(float*)((uintptr_t)self + 0x158) = curYaw + dYaw * sm;
+        }
+    }
 }
 
 class LastIsleModule final : public core::GameModule {
@@ -401,6 +508,11 @@ public:
                     }
                 }
             }
+            return true;
+        }
+        if (rule.type == "aim_lock") {
+            g_AimLockEnabled.store(rule.enabled, std::memory_order_relaxed);
+            if (!rule.enabled) g_LockedTargetPtr = nullptr;
             return true;
         }
         if (rule.type == "tp_forward") {

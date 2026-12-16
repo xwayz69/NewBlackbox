@@ -9,6 +9,38 @@
       "enabled": true
     },
     {
+      "id": "aim_fov",
+      "label": "Draw Aim FOV Circle",
+      "type": "esp_fov",
+      "offset": "0x3CC8B64",
+      "value": 0.25,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "aim_assist",
+      "label": "Aim Assist (Player > Monster)",
+      "type": "aim_assist",
+      "offset": "0x1EBC254",
+      "enabled": true
+    },
+    {
+      "id": "aim_lock",
+      "label": "Aim Lock (Snap & Lock Target)",
+      "type": "aim_lock",
+      "offset": "0x1EBC254",
+      "enabled": true
+    },
+    {
+      "id": "aim_smooth",
+      "label": "Aim Smoothness (if Lock OFF)",
+      "type": "aim_smooth",
+      "offset": "0x1EBC254",
+      "value": 1.0,
+      "slider": true,
+      "enabled": true
+    },
+    {
       "id": "tp_forward",
       "label": "Teleport Forward (Toggle ON = TP)",
       "type": "tp_forward",
