@@ -156,6 +156,11 @@ public class NonRootOverlayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         startTimeMs = System.currentTimeMillis();
         sawVirtualProcess = false;
+        if (espView != null) {
+            espView.setHudText("");
+            espView.setFovRadius(0f);
+            espView.setEntities(new java.util.ArrayList<EspCanvasView.EspEntity>());
+        }
         scanScripts();
         return START_NOT_STICKY;
     }
