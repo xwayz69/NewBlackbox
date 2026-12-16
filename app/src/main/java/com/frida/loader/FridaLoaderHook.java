@@ -15,6 +15,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 public class FridaLoaderHook {
     private static final String TAG = "BlackBoxFridaLoader";
@@ -23,7 +26,28 @@ public class FridaLoaderHook {
     public static final String ACTIVE_NATIVE_CFG = "/data/user/0/top.niunaijun.blackbox/files/active_native.cfg";
     public static final String FALLBACK_SCRIPT_PATH = "/storage/emulated/0/Documents/frdjs/active_loader.js";
     public static final String TARGET_PKG_PATH = "/data/user/0/top.niunaijun.blackbox/files/active_target.txt";
+    private static final String FALLBACK_NATIVE_LIB = "native_mod";
+    private static final Map<String, String> GAME_NATIVE_LIBS;
     private static volatile boolean loaded = false;
+
+    static {
+        Map<String, String> libs = new HashMap<>();
+        libs.put("com.Chillgaming.oneState", "mod_onestate");
+        libs.put("com.dts.freefiremax", "mod_ffmax");
+        libs.put("com.chuangg.lastisle.and", "mod_lastisle");
+        libs.put("com.heliogames.westland", "mod_westland");
+        libs.put("com.shimmergames.tenants.gp", "mod_tenants");
+        GAME_NATIVE_LIBS = Collections.unmodifiableMap(libs);
+    }
+
+    public static String resolveNativeLibName(String packageName, String targetPkg) {
+        String key = (packageName != null && !packageName.isEmpty()) ? packageName : targetPkg;
+        if (key != null) {
+            String lib = GAME_NATIVE_LIBS.get(key.trim());
+            if (lib != null) return lib;
+        }
+        return FALLBACK_NATIVE_LIB;
+    }
 
     private static void sendHookLog(final String msg) {
         new Thread(new Runnable() {
@@ -195,14 +219,25 @@ public class FridaLoaderHook {
             sendHookLog("[Hook] active_native.cfg TIDAK ADA, skip mod!");
             return;
         }
+        String libName = resolveNativeLibName(packageName, targetPkg);
         try {
-            sendHookLog("[Hook] Memuat libnative_mod.so (Kitty+A64Hook)...");
-            System.loadLibrary("native_mod");
+            sendHookLog("[Hook] Memuat lib" + libName + ".so (Kitty+A64Hook)...");
+            try {
+                System.loadLibrary(libName);
+            } catch (UnsatisfiedLinkError ule) {
+                if (!FALLBACK_NATIVE_LIB.equals(libName)) {
+                    sendHookLog("[Hook] lib" + libName + ".so tidak ada, fallback ke lib" + FALLBACK_NATIVE_LIB + ".so");
+                    libName = FALLBACK_NATIVE_LIB;
+                    System.loadLibrary(libName);
+                } else {
+                    throw ule;
+                }
+            }
             loaded = true;
-            Log.i(TAG, "native_mod berhasil dimuat.");
-            sendHookLog("[Hook] libnative_mod.so BERHASIL dimuat!");
+            Log.i(TAG, libName + " berhasil dimuat.");
+            sendHookLog("[Hook] lib" + libName + ".so BERHASIL dimuat!");
         } catch (Throwable t) {
-            Log.e(TAG, "Gagal memuat native_mod: " + t.getMessage());
+            Log.e(TAG, "Gagal memuat " + libName + ": " + t.getMessage());
             sendHookLog("[Hook ERR] " + t.getClass().getSimpleName() + ": " + t.getMessage());
         }
     }

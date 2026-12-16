@@ -22,3 +22,5 @@
 .cxx
 local.properties
 /app/release/
+/app/src/main/cpp/third_party/
+/app/src/main/jniLibs/
