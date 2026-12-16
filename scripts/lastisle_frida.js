@@ -860,8 +860,7 @@ waitForIl2CppReady((base) => {
                     let bestD = Infinity;
                     for (const [k, item] of loots.entries()) {
                         try {
-                            if ((item.kind === "supply" || item.kind === "invisible") && supplyIsEmpty(item.ptr) !== 0) continue;
-                            const p = getWorldPos(item.ptr);
+                                                        const p = getWorldPos(item.ptr);
                             if (!p) continue;
                             const d = Math.hypot(p.x - lPos.x, p.y - lPos.y, p.z - lPos.z);
                             if (d < bestD) { bestD = d; bestPos = p; }
@@ -1225,8 +1224,7 @@ waitForIl2CppReady((base) => {
                                     bw = 0.045;
                                     bh = 0.06;
                                 } else if (kind === "invisible") {
-                                    if (supplyIsEmpty(item.ptr) !== 0) continue;
-                                    let sm = supplyMetaCache.get(k);
+                                                                        let sm = supplyMetaCache.get(k);
                                     if (!sm) {
                                         const bt = readIl2cppStr(item.ptr.add(0xD8).readPointer());
                                         const pf = readIl2cppStr(item.ptr.add(0x1A8).readPointer());
@@ -1238,8 +1236,7 @@ waitForIl2CppReady((base) => {
                                     bw = 0.032;
                                     bh = 0.042;
                                 } else if (kind === "supply") {
-                                    if (supplyIsEmpty(item.ptr) !== 0) continue;
-                                    let sm = supplyMetaCache.get(k);
+                                                                        let sm = supplyMetaCache.get(k);
                                     if (!sm) {
                                         const boxType = readIl2cppStr(item.ptr.add(0xD8).readPointer());
                                         const prefab = readIl2cppStr(item.ptr.add(0x1A8).readPointer());
@@ -1396,8 +1393,7 @@ waitForIl2CppReady((base) => {
                         for (const [k, item] of loots.entries()) {
                             try {
                                 if (item.kind === "item") continue;
-                                if ((item.kind === "supply" || item.kind === "invisible") && supplyIsEmpty(item.ptr) !== 0) continue;
-                                const sm = supplyMetaCache.get(k);
+                                                                const sm = supplyMetaCache.get(k);
                                 if (sm && sm.skip) continue;
                                 const pos = getWorldPos(item.ptr);
                                 if (!pos) continue;

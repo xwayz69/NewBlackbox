@@ -472,9 +472,9 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
                 }
             };
             scanLootType(typeAirDrop,   "AirDrop",    false);
-            scanLootType(typeSupply,    "SupplyBox",  true);
-            scanLootType(typeRandomBox, "RandomBox",  false);
-            scanLootType(typeInvisBox,  "HiddenBox",  true);
+            scanLootType(typeSupply,    "ItemBox/Storage", false);
+            scanLootType(typeRandomBox, "RandomLoot", false);
+            scanLootType(typeInvisBox,  "HiddenBox",  false);
             scanLootType(typeDropBag,   "DropBag",    false);
             std::sort(cachedLoots.begin(), cachedLoots.end(),
                       [](const LootCacheItem& a, const LootCacheItem& b) { return a.dist < b.dist; });
