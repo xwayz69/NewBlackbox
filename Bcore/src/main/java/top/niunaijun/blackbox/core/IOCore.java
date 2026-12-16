@@ -58,6 +58,13 @@ public class IOCore {
         sBlackTree.add(path);
     }
 
+    public void addBypassRedirect(String path) {
+        if (TextUtils.isEmpty(path))
+            return;
+        addBlackRedirect(path);
+        NativeCore.addIORule(path, path);
+    }
+
     public String redirectPath(String path) {
         if (TextUtils.isEmpty(path))
             return path;
@@ -66,7 +73,7 @@ public class IOCore {
         }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search))
-            return search;
+            return path;
 
         
         String key = mTrieTree.search(path);
@@ -134,7 +141,14 @@ public class IOCore {
             if (BlackBoxCore.getContext().getExternalCacheDir() != null && context.getExternalCacheDir() != null) {
                 File external = BEnvironment.getExternalUserDir(BlackBoxCore.getUserId());
 
-                
+                // Bypass Android/data & Android/obb for this package so games read/write
+                // directly to host /storage/emulated/<user>/Android/{data,obb}/<pkg>
+                // without re-downloading large game assets inside BlackBox.
+                get().addBypassRedirect(String.format("/sdcard/Android/data/%s", packageName));
+                get().addBypassRedirect(String.format("/storage/emulated/%d/Android/data/%s", systemUserId, packageName));
+                get().addBypassRedirect(String.format("/sdcard/Android/obb/%s", packageName));
+                get().addBypassRedirect(String.format("/storage/emulated/%d/Android/obb/%s", systemUserId, packageName));
+
                 rule.put("/sdcard", external.getAbsolutePath());
                 rule.put(String.format("/storage/emulated/%d", systemUserId), external.getAbsolutePath());
 

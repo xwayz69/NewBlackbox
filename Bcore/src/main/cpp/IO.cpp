@@ -75,6 +75,9 @@ const char *IO::redirectPath(const char *__path) {
     for (iterator = relocate_rule.begin(); iterator != relocate_rule.end(); ++iterator) {
         IO::RelocateInfo info = *iterator;
         if (strstr(__path, info.targetPath) && !strstr(__path, "/blackbox/")) {
+            if (strcmp(info.targetPath, info.relocatePath) == 0) {
+                return __path;
+            }
             char *ret = replace(__path, info.targetPath, info.relocatePath);
             
             return ret;
