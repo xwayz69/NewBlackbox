@@ -1616,7 +1616,9 @@ public class FridaCatalogActivity extends Activity {
                             state[0] / (1024.0 * 1024.0),
                             state[1] / (1024.0 * 1024.0),
                             state[2], state[3], src.getName());
-                    showProgress("Instalasi Data Game", "Menyalin data " + title + "...", Math.min(99, pct), detail);
+                    showProgress("Instalasi Data Game",
+                            "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
+                            Math.min(99, pct), detail);
                 }
             }
             os.flush();
@@ -1635,11 +1637,27 @@ public class FridaCatalogActivity extends Activity {
         }
         if (!hasStoragePermission()) {
             showToast("Aktifkan izin Akses Semua File agar bisa menyalin data game", Toast.LENGTH_LONG);
-            requestStoragePermission();
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Exception ex) {
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                    } catch (Exception ignored) {}
+                }
+            } else if (Build.VERSION.SDK_INT >= 23) {
+                requestPermissions(new String[] {
+                        "android.permission.READ_EXTERNAL_STORAGE",
+                        "android.permission.WRITE_EXTERNAL_STORAGE"
+                }, 1003);
+            }
             return;
         }
 
-        showProgress("Instalasi Game ke VM", "Menyiapkan " + e.title + "...", 2, "Memeriksa status game di ruang virtual...");
+        showProgress("Instalasi Game ke VM",
+                "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
+                2, "Memeriksa status game di ruang virtual...");
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -1647,7 +1665,9 @@ public class FridaCatalogActivity extends Activity {
                 boolean vmOk = isPkgInstalledInVm(e.pkg);
                 try {
                     if (!vmOk) {
-                        showProgress("Instalasi Game ke VM", "Menginstall APK " + e.title + "...", 5, "Menyalin APK dari HP ke ruang virtual...");
+                        showProgress("Instalasi Game ke VM",
+                                "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
+                                5, "Menyalin APK " + e.title + " dari HP ke ruang virtual...");
                         InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
                         if (res == null || !res.success) {
                             err = res != null && res.msg != null ? res.msg : "Gagal install APK ke VM";
@@ -1672,7 +1692,9 @@ public class FridaCatalogActivity extends Activity {
                         File srcObb = new File(extRoot, "Android/obb/" + e.pkg);
                         File dstObb = new File(vmExtRoot, "Android/obb/" + e.pkg);
 
-                        showProgress("Instalasi Data Game", "Menghitung ukuran data " + e.title + "...", 10, "Memindai Android/data & Android/obb...");
+                        showProgress("Instalasi Data Game",
+                                "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
+                                10, "Memindai Android/data & Android/obb...");
                         long[] stats = new long[2];
                         if (srcData.exists() && srcData.canRead()) {
                             collectFileStats(srcData, stats);
@@ -1877,6 +1899,14 @@ public class FridaCatalogActivity extends Activity {
         LinearLayout.LayoutParams aglp = new LinearLayout.LayoutParams(-1, dp(42));
         aglp.topMargin = dp(12);
         infoCard.addView(addGameBtn, aglp);
+
+        TextView offlineNote = new TextView(this);
+        offlineNote.setText("Proses ini tidak menggunakan kuota/data internet, hanya menyalin dari file original yang sudah terdownload.");
+        offlineNote.setTextColor(Color.parseColor("#94A3B8"));
+        offlineNote.setTextSize(11);
+        offlineNote.setGravity(Gravity.CENTER);
+        offlineNote.setPadding(0, dp(4), 0, 0);
+        infoCard.addView(offlineNote);
 
         LinearLayout cacheRow = new LinearLayout(this);
         cacheRow.setOrientation(LinearLayout.HORIZONTAL);
