@@ -156,6 +156,7 @@ public class NonRootOverlayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         startTimeMs = System.currentTimeMillis();
         sawVirtualProcess = false;
+        bridgeConnected = false;
         if (espView != null) {
             espView.setHudText("");
             espView.setFovRadius(0f);

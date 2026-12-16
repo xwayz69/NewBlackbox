@@ -90,7 +90,7 @@ class App : Application() {
                     context: Context?,
                     userId: Int
                 ) {
-                    if (packageName != null && (processName == packageName || (processName != null && !processName.contains(":")))) {
+                    if (packageName != null && (targetPackage == null || processName == packageName || (processName != null && !processName.contains(":")))) {
                         targetPackage = packageName
                     }
                 }
@@ -110,8 +110,8 @@ class App : Application() {
 
                 override fun onActivityResumed(activity: Activity) {
                     syncActivityOrientation(activity)
-                    val pkg = targetPackage
-                    if (!gadgetScheduled && pkg != null && !BlackBoxCore.get().isMainProcess) {
+                    val pkg = targetPackage ?: activity.packageName
+                    if (!gadgetScheduled && !pkg.isNullOrEmpty() && !BlackBoxCore.get().isMainProcess) {
                         gadgetScheduled = true
                         Log.d("FridaLoader", "Scheduling Frida Gadget for $pkg on first resume")
                         Handler(Looper.getMainLooper()).postDelayed({
