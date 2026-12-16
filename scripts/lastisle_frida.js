@@ -554,6 +554,7 @@ waitForIl2CppReady((base) => {
             let lastSentFov = -1;
             let lastSentHud = "";
             let lastHudSendTime = 0;
+            let lastLootsSendTime = 0;
 
             function clearAllTracked() {
                 players.clear();
@@ -708,7 +709,17 @@ waitForIl2CppReady((base) => {
                 const lPos = getWorldPos(localCtrl);
                 if (!lPos) return;
 
-                if (cmd === "TP_FORWARD") {
+                if (cmd.indexOf("TP_COORD:") === 0) {
+                    const parts = cmd.substring(9).split(",");
+                    if (parts.length >= 3) {
+                        const tx = parseFloat(parts[0]);
+                        const ty = parseFloat(parts[1]);
+                        const tz = parseFloat(parts[2]);
+                        if (!isNaN(tx) && !isNaN(ty) && !isNaN(tz)) {
+                            executeTeleport(cc, tx, ty + 0.8, tz, "To Loot");
+                        }
+                    }
+                } else if (cmd === "TP_FORWARD") {
                     const pitchRad = cc.add(0x154).readFloat() * 0.01745329;
                     const yawRad = cc.add(0x158).readFloat() * 0.01745329;
                     const cp = Math.cos(pitchRad);
@@ -1280,6 +1291,38 @@ waitForIl2CppReady((base) => {
                     } else if (now - bestAimTime > 120) {
                         lockedAim = null;
                         bestAimTarget = null;
+                    }
+
+                    if (now - lastLootsSendTime > 1000) {
+                        lastLootsSendTime = now;
+                        const lootArr = [];
+                        for (const [k, item] of loots.entries()) {
+                            try {
+                                if (item.kind === "item") continue;
+                                if ((item.kind === "supply" || item.kind === "invisible") && supplyIsEmpty(item.ptr) !== 0) continue;
+                                const sm = supplyMetaCache.get(k);
+                                if (sm && sm.skip) continue;
+                                const pos = getWorldPos(item.ptr);
+                                if (!pos) continue;
+                                const dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
+                                const dist = Math.hypot(dx, dy, dz);
+                                if (dist > 350) continue;
+                                let lname = "LootBox";
+                                if (item.kind === "airdrop") lname = "AirDrop";
+                                else if (item.kind === "supply") lname = (sm && sm.label) ? sm.label : "SupplyBox";
+                                else if (item.kind === "randombox") lname = "RandomBox";
+                                else if (item.kind === "invisible") lname = "HiddenBox";
+                                else if (item.kind === "dropbag") lname = itemMetaCache.get(k) || "DropBag";
+                                lname = lname.replace(/[|;\n\r]/g, " ");
+                                lootArr.push({ name: lname, x: pos.x, y: pos.y, z: pos.z, dist: dist });
+                            } catch (_) {}
+                        }
+                        lootArr.sort((a, b) => a.dist - b.dist);
+                        if (lootArr.length > 25) lootArr.length = 25;
+                        const lootsStr = lootArr.map(l =>
+                            l.name + "|" + l.x.toFixed(2) + "|" + l.y.toFixed(2) + "|" + l.z.toFixed(2) + "|" + Math.round(l.dist)
+                        ).join(";");
+                        sendLine("LOOTS:" + lootsStr + "\n");
                     }
 
                     const curFov = CONFIG.AIM_ASSIST ? CONFIG.AIM_FOV : 0.15;
