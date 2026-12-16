@@ -8,9 +8,12 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <time.h>
 
+#include <algorithm>
 #include <atomic>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -31,6 +34,8 @@ constexpr uintptr_t OFF_IS_LOCAL_PLAYER   = 0x334048C;
 constexpr uintptr_t OFF_PLAYER_IS_ALIVE   = 0x2CD1844;
 constexpr uintptr_t OFF_MONSTER_IS_ALIVE  = 0x296A5D8;
 constexpr uintptr_t OFF_COLLECT_IS_ALIVE  = 0x2940760;
+constexpr uintptr_t OFF_SUPPLY_IS_EMPTY   = 0x2C68E5C;
+constexpr const char* TP_CMD_PATH         = "/data/user/0/top.niunaijun.blackbox/files/active_tp_cmd.txt";
 
 // Aim Assist & Aim Lock state
 std::atomic<bool> g_AimLockEnabled{true};
@@ -43,6 +48,10 @@ void* g_LockedTargetPtr = nullptr;
 // Teleport state
 std::atomic<bool> g_PendingTpForward{false};
 std::atomic<bool> g_PendingTpTarget{false};
+std::atomic<bool> g_PendingTpCoord{false};
+std::atomic<float> g_TpCoordX{0.0f};
+std::atomic<float> g_TpCoordY{0.0f};
+std::atomic<float> g_TpCoordZ{0.0f};
 std::atomic<float> g_TpDistance{15.0f};
 bool g_LastTpForwardState = false;
 bool g_LastTpTargetState = false;
@@ -81,9 +90,10 @@ void ExecuteTeleport(uintptr_t base, void* cc, void* localPlayer, float x, float
 }
 
 void ProcessPendingTeleports(uintptr_t base, void* il2cppHandle, void* cc) {
-    bool doFwd = g_PendingTpForward.exchange(false, std::memory_order_relaxed);
-    bool doTgt = g_PendingTpTarget.exchange(false, std::memory_order_relaxed);
-    if (!doFwd && !doTgt) return;
+    bool doFwd   = g_PendingTpForward.exchange(false, std::memory_order_relaxed);
+    bool doTgt   = g_PendingTpTarget.exchange(false, std::memory_order_relaxed);
+    bool doCoord = g_PendingTpCoord.exchange(false, std::memory_order_relaxed);
+    if (!doFwd && !doTgt && !doCoord) return;
     if (!base || !core::IsValidPtr(cc)) return;
 
     void* typePlayer = core::FindCSharpSystemType(base, il2cppHandle, "ClientPlayerCtrl");
@@ -130,6 +140,13 @@ void ProcessPendingTeleports(uintptr_t base, void* il2cppHandle, void* cc) {
     if (!hasLocalPos) {
         core::BridgeSendLine("LOG:[LastIsle TP] Local player belum siap!");
         return;
+    }
+
+    if (doCoord) {
+        float tx = g_TpCoordX.load(std::memory_order_relaxed);
+        float ty = g_TpCoordY.load(std::memory_order_relaxed);
+        float tz = g_TpCoordZ.load(std::memory_order_relaxed);
+        ExecuteTeleport(base, cc, localPlayer, tx, ty + 0.8f, tz, "To Loot");
     }
 
     if (doFwd) {
@@ -202,11 +219,21 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     static void* typePlayer = nullptr;
     static void* typeMonster = nullptr;
     static void* typeCollect = nullptr;
+    static void* typeAirDrop = nullptr;
+    static void* typeSupply = nullptr;
+    static void* typeRandomBox = nullptr;
+    static void* typeInvisBox = nullptr;
+    static void* typeDropBag = nullptr;
     static int tickCount = 0;
 
-    if (!typePlayer)  typePlayer  = core::FindCSharpSystemType(base, il2cppHandle, "ClientPlayerCtrl");
-    if (!typeMonster) typeMonster = core::FindCSharpSystemType(base, il2cppHandle, "Monster");
-    if (!typeCollect) typeCollect = core::FindCSharpSystemType(base, il2cppHandle, "CollectObject");
+    if (!typePlayer)    typePlayer    = core::FindCSharpSystemType(base, il2cppHandle, "ClientPlayerCtrl");
+    if (!typeMonster)   typeMonster   = core::FindCSharpSystemType(base, il2cppHandle, "Monster");
+    if (!typeCollect)   typeCollect   = core::FindCSharpSystemType(base, il2cppHandle, "CollectObject");
+    if (!typeAirDrop)   typeAirDrop   = core::FindCSharpSystemType(base, il2cppHandle, "AirDropBox");
+    if (!typeSupply)    typeSupply    = core::FindCSharpSystemType(base, il2cppHandle, "SupplyBoxCtrl");
+    if (!typeRandomBox) typeRandomBox = core::FindCSharpSystemType(base, il2cppHandle, "RandomItemBoxCtrl");
+    if (!typeInvisBox)  typeInvisBox  = core::FindCSharpSystemType(base, il2cppHandle, "InvisibleDropItemBoxCtrl");
+    if (!typeDropBag)   typeDropBag   = core::FindCSharpSystemType(base, il2cppHandle, "CommonDropInventoryCtrl");
 
     typedef void (*W2SFn)(void*, const core::Vec3*, int, core::Vec3*);
     typedef int (*GetIntCamFn)(void*);
@@ -225,6 +252,7 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     auto playerIsAlive  = (IsFn)(base + OFF_PLAYER_IS_ALIVE);
     auto monsterIsAlive = (IsFn)(base + OFF_MONSTER_IS_ALIVE);
     auto collectIsAlive = (IsFn)(base + OFF_COLLECT_IS_ALIVE);
+    auto supplyIsEmpty  = (IsFn)(base + OFF_SUPPLY_IS_EMPTY);
 
     int cw = cam ? getCamW(cam) : 0;
     int ch = cam ? getCamH(cam) : 0;
@@ -385,6 +413,53 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
         cachedCollects.clear();
     }
 
+    struct LootCacheItem {
+        const char* name;
+        core::Vec3 pos;
+        float dist;
+    };
+    static std::vector<LootCacheItem> cachedLoots;
+    if (hasLocalPlayer) {
+        if (tickCount % 30 == 0) {
+            cachedLoots.clear();
+            auto scanLootType = [&](void* sysType, const char* label, bool checkEmpty) {
+                if (!sysType) return;
+                void* arr = findObjs(sysType);
+                if (!core::IsValidPtr(arr)) return;
+                uint32_t len = 0;
+                core::SafeRead((uintptr_t)arr + 0x18, len);
+                if (len > 48) len = 48;
+                for (uint32_t i = 0; i < len; ++i) {
+                    void* obj = nullptr;
+                    if (!core::SafeRead((uintptr_t)arr + 0x20 + i * sizeof(void*), obj) || !core::IsValidPtr(obj)) continue;
+                    if (checkEmpty && supplyIsEmpty(obj) != 0) continue;
+                    void* tr = getTr(obj);
+                    if (!core::IsValidPtr(tr)) continue;
+                    core::Vec3 pos{};
+                    getPos(tr, &pos);
+                    float dx = pos.x - camPos.x, dy = pos.y - camPos.y, dz = pos.z - camPos.z;
+                    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+                    if (dist <= 350.0f) {
+                        cachedLoots.push_back({label, pos, dist});
+                    }
+                }
+            };
+            scanLootType(typeAirDrop,   "AirDrop",    false);
+            scanLootType(typeSupply,    "SupplyBox",  true);
+            scanLootType(typeRandomBox, "RandomBox",  false);
+            scanLootType(typeInvisBox,  "HiddenBox",  true);
+            scanLootType(typeDropBag,   "DropBag",    false);
+            std::sort(cachedLoots.begin(), cachedLoots.end(),
+                      [](const LootCacheItem& a, const LootCacheItem& b) { return a.dist < b.dist; });
+            if (cachedLoots.size() > 25) cachedLoots.resize(25);
+        }
+        for (const auto& l : cachedLoots) {
+            appendBox(nullptr, l.pos, 0.9f, l.name, "#38BDF8", false, false);
+        }
+    } else {
+        cachedLoots.clear();
+    }
+
     if (foundAim) {
         struct timespec ts{};
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -403,6 +478,17 @@ void LastIsleEspTick(uintptr_t base, void* il2cppHandle, void* cam) {
     tickCount++;
 
     std::vector<std::string> batch;
+    if (tickCount % 30 == 1) {
+        std::string lootsLine = "LOOTS:";
+        for (size_t i = 0; i < cachedLoots.size(); ++i) {
+            const auto& l = cachedLoots[i];
+            char entry[128];
+            snprintf(entry, sizeof(entry), "%s%s|%.2f|%.2f|%.2f|%.0f",
+                     i == 0 ? "" : ";", l.name, l.pos.x, l.pos.y, l.pos.z, l.dist);
+            lootsLine += entry;
+        }
+        batch.emplace_back(lootsLine);
+    }
     static float lastSentFov = -1.0f;
     float sendFov = aimOn ? fovNorm : 0.0f;
     if (fabsf(sendFov - lastSentFov) > 0.001f || (tickCount % 30 == 0)) {
@@ -534,6 +620,31 @@ public:
             return true;
         }
         return false;
+    }
+
+    int OnWorkerTick(const core::EspSettings&, uintptr_t, void*) override {
+        static time_t lastTpSec = 0;
+        static long lastTpNsec = 0;
+        static long long lastTpTs = 0;
+        struct stat st{};
+        if (stat(TP_CMD_PATH, &st) == 0 &&
+            (st.st_mtim.tv_sec != lastTpSec || st.st_mtim.tv_nsec != lastTpNsec)) {
+            lastTpSec = st.st_mtim.tv_sec;
+            lastTpNsec = st.st_mtim.tv_nsec;
+            std::ifstream ifs(TP_CMD_PATH);
+            float x = 0, y = 0, z = 0;
+            long long ts = 0;
+            if (ifs >> x >> y >> z >> ts) {
+                if (ts != lastTpTs) {
+                    lastTpTs = ts;
+                    g_TpCoordX.store(x, std::memory_order_relaxed);
+                    g_TpCoordY.store(y, std::memory_order_relaxed);
+                    g_TpCoordZ.store(z, std::memory_order_relaxed);
+                    g_PendingTpCoord.store(true, std::memory_order_relaxed);
+                }
+            }
+        }
+        return 0;
     }
 };
 

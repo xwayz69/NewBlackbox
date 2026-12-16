@@ -27,6 +27,15 @@ struct MenuItem {
     float minVal = 0.0f;
     float maxVal = 100.0f;
     float stepVal = 1.0f;
+    std::string tab = "Mods";
+};
+
+struct LootEntry {
+    std::string name;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float dist = 0.0f;
 };
 
 pthread_mutex_t g_Mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -40,6 +49,7 @@ double g_Time = 0.0;
 std::string g_StatusText = "Bridge: Menunggu script JS...";
 bool g_Connected = false;
 std::vector<MenuItem> g_Items;
+std::vector<LootEntry> g_LootList;
 std::vector<std::string> g_EventQueue;
 
 // Pending touch state
@@ -113,36 +123,80 @@ void RenderMenuLocked() {
 
         ImGui::Separator();
 
-        ImGui::BeginChild("ModScrollArea", ImVec2(0, 0), false);
-        if (g_Items.empty()) {
+        if (g_Items.empty() && g_LootList.empty()) {
+            ImGui::BeginChild("ModScrollArea", ImVec2(0, 0), false);
             ImGui::Spacing();
             ImGui::TextWrapped("Menunggu koneksi mod...\nJalankan game lewat katalog 'Dengan Mod' lalu tunggu beberapa detik.");
+            ImGui::EndChild();
         } else {
-            for (size_t i = 0; i < g_Items.size(); ++i) {
-                MenuItem& item = g_Items[i];
-                ImGui::PushID((int)i);
-                if (item.type == "toggle") {
-                    if (ImGui::Checkbox(item.label.c_str(), &item.boolVal)) {
-                        g_EventQueue.push_back("toggle|" + item.id + "|" + (item.boolVal ? "1" : "0"));
-                    }
-                } else if (item.type == "slider") {
-                    ImGui::Text("%s", item.label.c_str());
-                    const char* fmt = (item.stepVal >= 1.0f) ? "%.0f" : "%.2f";
-                    ImGui::SetNextItemWidth(-1);
-                    if (ImGui::SliderFloat("##sld", &item.floatVal, item.minVal, item.maxVal, fmt)) {
-                        if (item.stepVal > 0.0f) {
-                            item.floatVal = std::round(item.floatVal / item.stepVal) * item.stepVal;
-                            item.floatVal = std::max(item.minVal, std::min(item.maxVal, item.floatVal));
+            const char* tabOrder[] = { "ESP", "Aim", "TP", "Mods" };
+            if (ImGui::BeginTabBar("ModTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+                for (int t = 0; t < 4; ++t) {
+                    const char* tabName = tabOrder[t];
+                    bool hasItems = false;
+                    for (size_t i = 0; i < g_Items.size(); ++i) {
+                        if (g_Items[i].tab == tabName) {
+                            hasItems = true;
+                            break;
                         }
-                        char buf[64];
-                        std::snprintf(buf, sizeof(buf), "%.4f", item.floatVal);
-                        g_EventQueue.push_back("slider|" + item.id + "|" + std::string(buf));
+                    }
+                    if (!hasItems && !(std::strcmp(tabName, "TP") == 0 && !g_LootList.empty())) {
+                        continue;
+                    }
+                    if (ImGui::BeginTabItem(tabName)) {
+                        ImGui::BeginChild(tabName, ImVec2(0, 0), false);
+                        for (size_t i = 0; i < g_Items.size(); ++i) {
+                            MenuItem& item = g_Items[i];
+                            if (item.tab != tabName) continue;
+                            ImGui::PushID((int)i);
+                            if (item.type == "toggle") {
+                                if (ImGui::Checkbox(item.label.c_str(), &item.boolVal)) {
+                                    g_EventQueue.push_back("toggle|" + item.id + "|" + (item.boolVal ? "1" : "0"));
+                                }
+                            } else if (item.type == "slider") {
+                                ImGui::Text("%s", item.label.c_str());
+                                const char* fmt = (item.stepVal >= 1.0f) ? "%.0f" : "%.2f";
+                                ImGui::SetNextItemWidth(-1);
+                                if (ImGui::SliderFloat("##sld", &item.floatVal, item.minVal, item.maxVal, fmt)) {
+                                    if (item.stepVal > 0.0f) {
+                                        item.floatVal = std::round(item.floatVal / item.stepVal) * item.stepVal;
+                                        item.floatVal = std::max(item.minVal, std::min(item.maxVal, item.floatVal));
+                                    }
+                                    char buf[64];
+                                    std::snprintf(buf, sizeof(buf), "%.4f", item.floatVal);
+                                    g_EventQueue.push_back("slider|" + item.id + "|" + std::string(buf));
+                                }
+                            }
+                            ImGui::PopID();
+                        }
+
+                        if (std::strcmp(tabName, "TP") == 0) {
+                            ImGui::Spacing();
+                            ImGui::Separator();
+                            ImGui::Text("Loot Box (%zu) - Klik untuk TP:", g_LootList.size());
+                            if (g_LootList.empty()) {
+                                ImGui::TextDisabled("Belum ada loot box terdeteksi di sekitar.");
+                            } else {
+                                for (size_t li = 0; li < g_LootList.size(); ++li) {
+                                    const LootEntry& le = g_LootList[li];
+                                    char btnLabel[160];
+                                    std::snprintf(btnLabel, sizeof(btnLabel), "[%.0fm] %s (%.0f, %.0f, %.0f)##loot_%zu",
+                                                  le.dist, le.name.c_str(), le.x, le.y, le.z, li);
+                                    if (ImGui::Button(btnLabel, ImVec2(-1, 0))) {
+                                        char coordBuf[96];
+                                        std::snprintf(coordBuf, sizeof(coordBuf), "%.3f,%.3f,%.3f", le.x, le.y, le.z);
+                                        g_EventQueue.push_back(std::string("action|tp_coord|") + coordBuf);
+                                    }
+                                }
+                            }
+                        }
+                        ImGui::EndChild();
+                        ImGui::EndTabItem();
                     }
                 }
-                ImGui::PopID();
+                ImGui::EndTabBar();
             }
         }
-        ImGui::EndChild();
     }
     ImGui::End();
 }
@@ -232,11 +286,13 @@ Java_com_frida_loader_ImGuiOverlayView_nativeSetMenuData(JNIEnv* env, jclass, js
         item.type = cols[2];
         if (item.type == "toggle") {
             item.boolVal = (cols[3] == "1" || cols[3] == "true");
+            if (cols.size() > 4 && !cols[4].empty()) item.tab = cols[4];
         } else if (item.type == "slider") {
             item.floatVal = std::strtof(cols[3].c_str(), nullptr);
             item.minVal = (cols.size() > 4) ? std::strtof(cols[4].c_str(), nullptr) : 0.0f;
             item.maxVal = (cols.size() > 5) ? std::strtof(cols[5].c_str(), nullptr) : 100.0f;
             item.stepVal = (cols.size() > 6) ? std::strtof(cols[6].c_str(), nullptr) : 1.0f;
+            if (cols.size() > 7 && !cols[7].empty()) item.tab = cols[7];
         }
         parsed.push_back(item);
     }
@@ -245,6 +301,33 @@ Java_com_frida_loader_ImGuiOverlayView_nativeSetMenuData(JNIEnv* env, jclass, js
     g_StatusText = statusStr;
     g_Connected = (connected == JNI_TRUE);
     g_Items = parsed;
+    pthread_mutex_unlock(&g_Mutex);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frida_loader_ImGuiOverlayView_nativeSetLootList(JNIEnv* env, jclass, jstring jSerializedLoots) {
+    const char* sLoots = jSerializedLoots ? env->GetStringUTFChars(jSerializedLoots, nullptr) : "";
+    std::string lootsStr(sLoots ? sLoots : "");
+    if (jSerializedLoots && sLoots) env->ReleaseStringUTFChars(jSerializedLoots, sLoots);
+
+    std::vector<LootEntry> parsed;
+    std::stringstream ss(lootsStr);
+    std::string line;
+    while (std::getline(ss, line)) {
+        if (line.empty()) continue;
+        std::vector<std::string> cols = Split(line, '\t');
+        if (cols.size() < 5) continue;
+        LootEntry le;
+        le.name = cols[0];
+        le.x = std::strtof(cols[1].c_str(), nullptr);
+        le.y = std::strtof(cols[2].c_str(), nullptr);
+        le.z = std::strtof(cols[3].c_str(), nullptr);
+        le.dist = std::strtof(cols[4].c_str(), nullptr);
+        parsed.push_back(le);
+    }
+
+    pthread_mutex_lock(&g_Mutex);
+    g_LootList = parsed;
     pthread_mutex_unlock(&g_Mutex);
 }
 

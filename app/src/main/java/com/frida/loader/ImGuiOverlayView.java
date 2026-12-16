@@ -40,6 +40,7 @@ public class ImGuiOverlayView extends GLSurfaceView {
     private String pendingStatus = "Bridge: Menunggu script JS...";
     private boolean pendingConnected = false;
     private String pendingItems = "";
+    private String pendingLoots = "";
 
     public ImGuiOverlayView(Context context) {
         super(context);
@@ -67,6 +68,16 @@ public class ImGuiOverlayView extends GLSurfaceView {
         queueEvent(new Runnable() {
             @Override public void run() {
                 nativeSetMenuData(pendingStatus, pendingConnected, pendingItems);
+            }
+        });
+    }
+
+    public void updateLootList(final String serializedLoots) {
+        this.pendingLoots = serializedLoots != null ? serializedLoots : "";
+        if (!libLoaded) return;
+        queueEvent(new Runnable() {
+            @Override public void run() {
+                nativeSetLootList(pendingLoots);
             }
         });
     }
@@ -100,6 +111,7 @@ public class ImGuiOverlayView extends GLSurfaceView {
             if (!libLoaded) return;
             nativeInit(density);
             nativeSetMenuData(pendingStatus, pendingConnected, pendingItems);
+            nativeSetLootList(pendingLoots);
         }
 
         @Override
@@ -132,7 +144,7 @@ public class ImGuiOverlayView extends GLSurfaceView {
                             } catch (NumberFormatException ignored) {
                             }
                         } else if ("action".equals(kind)) {
-                            listener.onAction(id);
+                            listener.onAction(val != null && !val.isEmpty() && !"0".equals(val) ? (id + ":" + val) : id);
                         }
                     }
                 }
@@ -144,6 +156,7 @@ public class ImGuiOverlayView extends GLSurfaceView {
     private static native void nativeResize(int width, int height);
     private static native void nativeOnTouch(int action, float x, float y);
     private static native void nativeSetMenuData(String status, boolean connected, String serializedItems);
+    private static native void nativeSetLootList(String serializedLoots);
     private static native String nativeRender();
     private static native void nativeShutdown();
 }

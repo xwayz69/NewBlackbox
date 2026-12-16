@@ -162,6 +162,9 @@ public class NonRootOverlayService extends Service {
             espView.setFovRadius(0f);
             espView.setEntities(new java.util.ArrayList<EspCanvasView.EspEntity>());
         }
+        if (imGuiView != null) {
+            imGuiView.updateLootList("");
+        }
         scanScripts();
         return START_NOT_STICKY;
     }
@@ -458,6 +461,13 @@ public class NonRootOverlayService extends Service {
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         startActivity(i);
                         imGuiView.setVisibility(View.GONE);
+                    } else if (action != null && action.startsWith("tp_coord:")) {
+                        String coords = action.substring(9).replace(',', '\t') + "\t" + System.currentTimeMillis() + "\n";
+                        try (FileOutputStream fos = new FileOutputStream("/data/user/0/top.niunaijun.blackbox/files/active_tp_cmd.txt", false)) {
+                            fos.write(coords.getBytes(StandardCharsets.UTF_8));
+                            fos.flush();
+                            appendLog("[TP] Mengirim koordinat: " + action.substring(9));
+                        } catch (Exception ignored) {}
                     }
                 }
             });
@@ -698,33 +708,53 @@ public class NonRootOverlayService extends Service {
         });
     }
 
+    private static String resolveMenuTab(String key) {
+        if (key == null) return "Mods";
+        String lower = key.toLowerCase(Locale.US);
+        if (lower.startsWith("esp_") || lower.contains("_esp")) return "ESP";
+        if (lower.startsWith("aim_") || lower.contains("_aim")) return "Aim";
+        if (lower.startsWith("tp_") || lower.contains("teleport")) return "TP";
+        return "Mods";
+    }
+
     private void syncImGuiMenuData() {
         if (imGuiView == null) return;
+        boolean hasEsp = false;
+        for (String key : jsConfigMap.keySet()) {
+            String lower = key.toLowerCase(Locale.US);
+            if (lower.startsWith("esp_") || lower.contains("_esp")) {
+                hasEsp = true;
+                break;
+            }
+        }
         StringBuilder sb = new StringBuilder();
-        sb.append("__esp_enabled\tESP WorldToScreen\ttoggle\t").append(espOn ? "1" : "0").append("\n");
-        sb.append("__esp_snaplines\tESP Snaplines\ttoggle\t").append(snaplinesOn ? "1" : "0").append("\n");
-        sb.append("__esp_skeleton\tESP Skeleton\ttoggle\t").append(skeletonOn ? "1" : "0").append("\n");
+        if (hasEsp) {
+            sb.append("__esp_enabled\tESP WorldToScreen\ttoggle\t").append(espOn ? "1" : "0").append("\tESP\n");
+            sb.append("__esp_snaplines\tESP Snaplines\ttoggle\t").append(snaplinesOn ? "1" : "0").append("\tESP\n");
+            sb.append("__esp_skeleton\tESP Skeleton\ttoggle\t").append(skeletonOn ? "1" : "0").append("\tESP\n");
+        }
         for (Map.Entry<String, String> entry : jsConfigMap.entrySet()) {
             String key = entry.getKey();
             String val = entry.getValue();
+            String tab = resolveMenuTab(key);
             if ("true".equals(val) || "false".equals(val)) {
                 sb.append(key).append("\t").append(key).append("\ttoggle\t")
-                        .append("true".equals(val) ? "1" : "0").append("\n");
+                        .append("true".equals(val) ? "1" : "0").append("\t").append(tab).append("\n");
             } else {
                 double parsed = 1.0;
                 try { parsed = Double.parseDouble(val); } catch (Exception ignored) {}
                 String upper = key.toUpperCase(Locale.US);
                 boolean isFrac = upper.contains("FOV") || upper.contains("SMOOTH") || parsed <= 1.0;
-                boolean isDist = !isFrac && upper.contains("DISTANCE");
-                double minVal = isFrac ? 0.05 : (isDist ? 20.0 : 0.5);
-                double stepVal = isFrac ? 0.01 : (isDist ? 10.0 : 0.5);
-                double maxVal = isFrac ? 1.0 : (isDist ? 500.0 : 50.0);
+                boolean isDist = !isFrac && (upper.contains("DISTANCE") || upper.contains("TP_"));
+                double minVal = isFrac ? 0.05 : (isDist ? 5.0 : 0.5);
+                double stepVal = isFrac ? 0.01 : (isDist ? 1.0 : 0.5);
+                double maxVal = isFrac ? 1.0 : (isDist ? 150.0 : 50.0);
                 if (upper.contains("FOV") && espView != null) {
                     espView.setFovRadius((float) parsed);
                 }
                 sb.append(key).append("\t").append(key).append("\tslider\t")
                         .append(val).append("\t").append(minVal).append("\t")
-                        .append(maxVal).append("\t").append(stepVal).append("\n");
+                        .append(maxVal).append("\t").append(stepVal).append("\t").append(tab).append("\n");
             }
         }
         String status = bridgeConnected
@@ -858,7 +888,7 @@ public class NonRootOverlayService extends Service {
                 client.close();
                 return;
             }
-            if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:")) {
+            if (reqLine.startsWith("ESP:") || reqLine.startsWith("HUD:") || reqLine.startsWith("FOV:") || reqLine.startsWith("LOG:") || reqLine.startsWith("LOOTS:")) {
                 bridgeConnected = true;
                 mainHandler.post(new Runnable() {
                     @Override public void run() { syncImGuiMenuData(); }
@@ -867,6 +897,9 @@ public class NonRootOverlayService extends Service {
                 String line = reqLine;
                 do {
                     if (line.startsWith("ESP:")) applyEspJson(line.substring(4));
+                    else if (line.startsWith("LOOTS:") && imGuiView != null) {
+                        imGuiView.updateLootList(line.substring(6).replace(';', '\n').replace('|', '\t'));
+                    }
                     else if (line.startsWith("HUD:") && espView != null) espView.setHudText(line.substring(4));
                     else if (line.startsWith("FOV:") && espView != null) {
                         try { espView.setFovRadius(Float.parseFloat(line.substring(4).trim())); } catch (Exception ignored) {}
