@@ -18,7 +18,11 @@ const CONFIG = {
     AIM_FOV: 0.22,
     AIM_MAX_DISTANCE: 190,
     AIM_SMOOTH: 1.0,
-    TP_DISTANCE: 15.0               // Jarak Teleport maju (meter)
+    TP_DISTANCE: 15.0,              // Jarak Teleport maju (meter)
+    NO_RECOIL: true,                // CameraController/CameraState No Recoil
+    ANTI_FALL_DAMAGE: true,         // CharacterHealth Anti Fall Damage
+    UNDERWATER_MOVE: false,         // Swim.CanStartAbility = false (Jalan di air)
+    INFINITE_FUEL: false            // Vehicle & Rideable Fuel Consume = 0
 };
 
 function waitForModule(name, cb) {
@@ -104,6 +108,41 @@ function patchRetVoid(addr) {
 
 waitForIl2CppReady((base) => {
     console.log("[LastIsle] libil2cpp.so base:", base);
+
+    // No Recoil
+    if (CONFIG.NO_RECOIL) {
+        safeRun("No Recoil", () => {
+            patchRetFloat(base.add(0x1EB4D38), 0.0); // CameraController.get_Recoil
+            patchRetFloat(base.add(0x1EC3C2C), 0.0); // CameraMonitor.get_Recoil
+            patchRetBool(base.add(0x1EC5AD0), false); // CameraState.get_ApplyRecoil
+            patchRetVoid(base.add(0x1EBF4BC));       // CameraController.UpdateRecoil
+        });
+    }
+
+    // Anti Fall Damage
+    if (CONFIG.ANTI_FALL_DAMAGE) {
+        safeRun("Anti Fall Damage", () => {
+            patchRetFloat(base.add(0x1ED2ECC), 0.0); // CharacterHealth.GetFallDamageHeightRatio
+            patchRetVoid(base.add(0x1ED3188));       // CharacterHealth._LocalFallDamage
+        });
+    }
+
+    // Underwater Move
+    if (CONFIG.UNDERWATER_MOVE) {
+        safeRun("Underwater Move", () => {
+            patchRetBool(base.add(0x2113CDC), false);  // Swim.CanStartAbility
+            patchRetFloat(base.add(0x209DEC4), 999.0); // RideableObject.get_UnderwaterMountLimit
+        });
+    }
+
+    // Infinite Fuel
+    if (CONFIG.INFINITE_FUEL) {
+        safeRun("Infinite Fuel", () => {
+            patchRetFloat(base.add(0x2087EC0), 0.0); // DrivableObject.GetFuelConsume
+            patchRetFloat(base.add(0x20A5418), 0.0); // RideableObject.GetFuelConsume
+        });
+    }
+
 
     // 10. Live WorldToScreen ESP (Player + Skeleton, Gather, Monster, Loot/AirDrop, Turret)
     if (CONFIG.ESP_OVERLAY) {
