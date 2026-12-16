@@ -22,7 +22,11 @@ const CONFIG = {
     NO_RECOIL: true,                // CameraController/CameraState No Recoil
     ANTI_FALL_DAMAGE: true,         // CharacterHealth Anti Fall Damage
     UNDERWATER_MOVE: false,         // Swim.CanStartAbility = false (Jalan di air)
-    INFINITE_FUEL: false            // Vehicle & Rideable Fuel Consume = 0
+    INFINITE_FUEL: false,           // Vehicle & Rideable Fuel Consume = 0
+    FAST_GATHER: true,              // Fast gather length, auto-mining CD & StoneBorn duration
+    GATHER_DAMAGE_MULTIPLIER: 10.0, // Multiply TryDigStone gather damage (1.0 = normal)
+    FAST_OPEN_BOX_MULTIPLIER: 10.0, // Fast loot/open box progress bar (1.0 = normal)
+    CRAFT_TIME_MINUS_85: true       // Reduce craft/produce time by 85%
 };
 
 function waitForModule(name, cb) {
@@ -132,6 +136,60 @@ waitForIl2CppReady((base) => {
         safeRun("Underwater Move", () => {
             patchRetBool(base.add(0x2113CDC), false);  // Swim.CanStartAbility
             patchRetFloat(base.add(0x209DEC4), 999.0); // RideableObject.get_UnderwaterMountLimit
+        });
+    }
+
+    // Fast Gather & Auto-Mining CD
+    if (CONFIG.FAST_GATHER) {
+        safeRun("Fast Gather", () => {
+            patchRetBool(base.add(0x2CDF7AC), true);  // PlayerInfoCtrl.EnableGatherOnClient
+            patchRetFloat(base.add(0x2659820), 0.2);  // FarmlandObject.GetGatheringLength
+            patchRetFloat(base.add(0x265C6FC), 0.2);  // FarmlandObjectN.GetGatheringLength
+            patchRetFloat(base.add(0x266066C), 0.2);  // OccupyBuildingObject.GetGatheringLength
+            patchRetFloat(base.add(0x266DD54), 0.2);  // ZeroBuildingObject.GetGatheringLength
+            patchRetInt(base.add(0x2558CC8), 1);      // GameAPI.get_AutoMiningMaxCDFrame
+            patchRetInt(base.add(0x2558E30), 1);      // GameAPI.get_AutoMiningCDFrame
+            Interceptor.attach(base.add(0x25A1F0C), { // GameAPI.GetStoneBorn
+                onLeave(retval) {
+                    if (!retval.isNull()) {
+                        try { retval.add(0x18).writeS32(1); } catch (_) {}
+                    }
+                }
+            });
+        });
+    }
+
+    // Gather Damage Multiplier (TryDigStone)
+    if (CONFIG.GATHER_DAMAGE_MULTIPLIER > 1.0) {
+        safeRun("Gather Damage x" + CONFIG.GATHER_DAMAGE_MULTIPLIER, () => {
+            const digAddr = base.add(0x25E6584); // UserInventorysInfo.TryDigStone(int mineInvID, int toolInvID, float damage, int instanceID)
+            const origDig = new NativeFunction(digAddr, "void", ["pointer", "int", "int", "float", "int"]);
+            Interceptor.replace(digAddr, new NativeCallback((self, mineId, toolId, dmg, instId) => {
+                origDig(self, mineId, toolId, dmg * CONFIG.GATHER_DAMAGE_MULTIPLIER, instId);
+            }, "void", ["pointer", "int", "int", "float", "int"]));
+        });
+    }
+
+    // Fast Open Box
+    if (CONFIG.FAST_OPEN_BOX_MULTIPLIER > 1.0) {
+        safeRun("Fast Open Box x" + CONFIG.FAST_OPEN_BOX_MULTIPLIER, () => {
+            const openBoxAddr = base.add(0x1D611C8); // BotPlayer.UpdateOpenBox(float frametime)
+            const origOpenBox = new NativeFunction(openBoxAddr, "void", ["pointer", "float"]);
+            Interceptor.replace(openBoxAddr, new NativeCallback((self, frametime) => {
+                origOpenBox(self, frametime * CONFIG.FAST_OPEN_BOX_MULTIPLIER);
+            }, "void", ["pointer", "float"]));
+        });
+    }
+
+    // Fast Craft (-85%)
+    if (CONFIG.CRAFT_TIME_MINUS_85) {
+        safeRun("Craft Time -85%", () => {
+            Interceptor.attach(base.add(0x258F574), { // GameAPI.GetProduceInventoryCostTime
+                onLeave(retval) {
+                    const v = retval.toInt32();
+                    if (v > 1) retval.replace(Math.max(1, Math.round(v * 0.15)));
+                }
+            });
         });
     }
 

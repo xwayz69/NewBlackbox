@@ -22,6 +22,8 @@ namespace {
 constexpr uintptr_t OFF_CAM_UPDATE_INPUT  = 0x1EBC254;
 constexpr uintptr_t OFF_RCC_TELEPORT      = 0x1F4D500;
 constexpr uintptr_t OFF_RCC_SET_POS       = 0x1F1CA64;
+constexpr uintptr_t OFF_TRY_DIG_STONE     = 0x25E6584;
+constexpr uintptr_t OFF_UPDATE_OPEN_BOX   = 0x1D611C8;
 constexpr uintptr_t OFF_GET_MAIN_CAM      = 0x3CC8B64;
 constexpr uintptr_t OFF_W2S               = 0x3CC7FF0;
 constexpr uintptr_t OFF_GET_CAM_W         = 0x3CC74EC;
@@ -55,6 +57,31 @@ std::atomic<float> g_TpCoordZ{0.0f};
 std::atomic<float> g_TpDistance{15.0f};
 bool g_LastTpForwardState = false;
 bool g_LastTpTargetState = false;
+
+// Gather Damage & Fast Open Box hooks
+std::atomic<bool> g_GatherDmgEn{false};
+std::atomic<float> g_GatherDmgMult{10.0f};
+typedef void (*TryDigStoneFn)(void*, int, int, float, int);
+TryDigStoneFn g_OrigTryDigStone = nullptr;
+void HookTryDigStone(void* self, int mineId, int toolId, float dmg, int instId) {
+    if (g_GatherDmgEn.load(std::memory_order_relaxed)) {
+        float m = g_GatherDmgMult.load(std::memory_order_relaxed);
+        if (m > 1.0f) dmg *= m;
+    }
+    if (g_OrigTryDigStone) g_OrigTryDigStone(self, mineId, toolId, dmg, instId);
+}
+
+std::atomic<bool> g_FastOpenBoxEn{false};
+std::atomic<float> g_FastOpenBoxMult{10.0f};
+typedef void (*UpdateOpenBoxFn)(void*, float);
+UpdateOpenBoxFn g_OrigUpdateOpenBox = nullptr;
+void HookUpdateOpenBox(void* self, float dt) {
+    if (g_FastOpenBoxEn.load(std::memory_order_relaxed)) {
+        float m = g_FastOpenBoxMult.load(std::memory_order_relaxed);
+        if (m > 1.0f) dt *= m;
+    }
+    if (g_OrigUpdateOpenBox) g_OrigUpdateOpenBox(self, dt);
+}
 
 using CamUpdateInputFn = void (*)(void*, float);
 CamUpdateInputFn g_OrigCamUpdateInput = nullptr;
@@ -619,7 +646,31 @@ public:
             g_TpDistance.store(rule.enabled ? (float)rule.value : 15.0f, std::memory_order_relaxed);
             return true;
         }
+        if (rule.type == "lastisle_gather_dmg") {
+            static bool hooked = false;
+            g_GatherDmgEn.store(rule.enabled, std::memory_order_relaxed);
+            g_GatherDmgMult.store((float)rule.value, std::memory_order_relaxed);
+            if (!hooked && r_valid(libBase, libEnd, libBase + OFF_TRY_DIG_STONE) && rule.enabled) {
+                hooked = core::InstallInlineHook((void*)(libBase + OFF_TRY_DIG_STONE),
+                                                 (void*)HookTryDigStone, (void**)&g_OrigTryDigStone);
+            }
+            return true;
+        }
+        if (rule.type == "lastisle_fast_open_box") {
+            static bool hooked = false;
+            g_FastOpenBoxEn.store(rule.enabled, std::memory_order_relaxed);
+            g_FastOpenBoxMult.store((float)rule.value, std::memory_order_relaxed);
+            if (!hooked && r_valid(libBase, libEnd, libBase + OFF_UPDATE_OPEN_BOX) && rule.enabled) {
+                hooked = core::InstallInlineHook((void*)(libBase + OFF_UPDATE_OPEN_BOX),
+                                                 (void*)HookUpdateOpenBox, (void**)&g_OrigUpdateOpenBox);
+            }
+            return true;
+        }
         return false;
+    }
+
+    static bool r_valid(uintptr_t base, uintptr_t end, uintptr_t addr) {
+        return addr >= base && (!end || addr < end);
     }
 
     int OnWorkerTick(const core::EspSettings&, uintptr_t, void*) override {

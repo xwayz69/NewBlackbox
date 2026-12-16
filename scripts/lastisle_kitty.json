@@ -132,6 +132,48 @@
       "offset": "0x20A5418",
       "value": 0.0,
       "enabled": false
+    },
+    {
+      "id": "fast_gather_enable",
+      "label": "Fast Gather (Enable On Client)",
+      "type": "hook_ret_bool",
+      "offset": "0x2CDF7AC",
+      "value": 1,
+      "enabled": true
+    },
+    {
+      "id": "fast_gather_time",
+      "label": "Fast Gather Length (0.2s)",
+      "type": "hook_ret_float",
+      "offset": "0x2659820",
+      "value": 0.2,
+      "enabled": true
+    },
+    {
+      "id": "fast_automine_cd",
+      "label": "Fast Auto-Mining CD (1 frame)",
+      "type": "hook_ret_int",
+      "offset": "0x2558E30",
+      "value": 1,
+      "enabled": true
+    },
+    {
+      "id": "gather_dmg_mult",
+      "label": "Gather Damage Multiplier",
+      "type": "lastisle_gather_dmg",
+      "offset": "0x25E6584",
+      "value": 10.0,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "fast_open_box",
+      "label": "Fast Open Box Multiplier",
+      "type": "lastisle_fast_open_box",
+      "offset": "0x1D611C8",
+      "value": 10.0,
+      "slider": true,
+      "enabled": true
     }
   ]
 }
