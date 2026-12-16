@@ -57,6 +57,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.core.env.BEnvironment;
 import top.niunaijun.blackbox.entity.pm.InstallResult;
 
 public class FridaCatalogActivity extends Activity {
@@ -1566,6 +1567,166 @@ public class FridaCatalogActivity extends Activity {
         }).start();
     }
 
+    private static void collectFileStats(File dir, long[] outBytesAndCount) {
+        if (dir == null || !dir.exists()) return;
+        if (dir.isFile()) {
+            outBytesAndCount[0] += dir.length();
+            outBytesAndCount[1] += 1;
+            return;
+        }
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File f : children) {
+            collectFileStats(f, outBytesAndCount);
+        }
+    }
+
+    private void copyDirWithProgress(File src, File dst, final String title,
+                                     long[] state /* [copiedBytes, totalBytes, copiedFiles, totalFiles, lastUiMs] */) throws Exception {
+        if (src == null || !src.exists()) return;
+        if (src.isDirectory()) {
+            if (!dst.exists()) dst.mkdirs();
+            File[] children = src.listFiles();
+            if (children == null) return;
+            for (File f : children) {
+                copyDirWithProgress(f, new File(dst, f.getName()), title, state);
+            }
+            return;
+        }
+        if (dst.getParentFile() != null && !dst.getParentFile().exists()) {
+            dst.getParentFile().mkdirs();
+        }
+        if (dst.exists() && dst.length() == src.length()) {
+            state[0] += src.length();
+            state[2] += 1;
+            return;
+        }
+        byte[] buf = new byte[65536];
+        try (InputStream is = new FileInputStream(src);
+             FileOutputStream os = new FileOutputStream(dst, false)) {
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                os.write(buf, 0, n);
+                state[0] += n;
+                long now = System.currentTimeMillis();
+                if (now - state[4] >= 250) {
+                    state[4] = now;
+                    int pct = state[1] > 0 ? (int) (10 + (state[0] * 90L / state[1])) : 50;
+                    String detail = String.format(Locale.US, "%.1f MB / %.1f MB (%d/%d file) • %s",
+                            state[0] / (1024.0 * 1024.0),
+                            state[1] / (1024.0 * 1024.0),
+                            state[2], state[3], src.getName());
+                    showProgress("Instalasi Data Game", "Menyalin data " + title + "...", Math.min(99, pct), detail);
+                }
+            }
+            os.flush();
+        }
+        state[2] += 1;
+    }
+
+    private void addGameToVmWithData(final ScriptEntry e) {
+        if (e.pkg == null || e.pkg.isEmpty()) {
+            showToast("Package game tidak diketahui", Toast.LENGTH_SHORT);
+            return;
+        }
+        if (!isPkgInstalledOnHost(e.pkg)) {
+            showToast("Game " + e.pkg + " belum terpasang di HP kamu", Toast.LENGTH_LONG);
+            return;
+        }
+        if (!hasStoragePermission()) {
+            showToast("Aktifkan izin Akses Semua File agar bisa menyalin data game", Toast.LENGTH_LONG);
+            requestStoragePermission();
+            return;
+        }
+
+        showProgress("Instalasi Game ke VM", "Menyiapkan " + e.title + "...", 2, "Memeriksa status game di ruang virtual...");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String err = null;
+                boolean vmOk = isPkgInstalledInVm(e.pkg);
+                try {
+                    if (!vmOk) {
+                        showProgress("Instalasi Game ke VM", "Menginstall APK " + e.title + "...", 5, "Menyalin APK dari HP ke ruang virtual...");
+                        InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
+                        if (res == null || !res.success) {
+                            err = res != null && res.msg != null ? res.msg : "Gagal install APK ke VM";
+                        } else {
+                            for (int i = 0; i < 12; i++) {
+                                if (isPkgInstalledInVm(e.pkg)) {
+                                    vmOk = true;
+                                    break;
+                                }
+                                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+                            }
+                            if (!vmOk) vmOk = true;
+                        }
+                    }
+
+                    int copiedRoots = 0;
+                    if (vmOk) {
+                        File extRoot = Environment.getExternalStorageDirectory();
+                        File vmExtRoot = BEnvironment.getExternalUserDir(0);
+                        File srcData = new File(extRoot, "Android/data/" + e.pkg);
+                        File dstData = new File(vmExtRoot, "Android/data/" + e.pkg);
+                        File srcObb = new File(extRoot, "Android/obb/" + e.pkg);
+                        File dstObb = new File(vmExtRoot, "Android/obb/" + e.pkg);
+
+                        showProgress("Instalasi Data Game", "Menghitung ukuran data " + e.title + "...", 10, "Memindai Android/data & Android/obb...");
+                        long[] stats = new long[2];
+                        if (srcData.exists() && srcData.canRead()) {
+                            collectFileStats(srcData, stats);
+                            copiedRoots++;
+                        }
+                        if (srcObb.exists() && srcObb.canRead()) {
+                            collectFileStats(srcObb, stats);
+                            copiedRoots++;
+                        }
+
+                        if (stats[0] > 0) {
+                            long[] state = new long[] { 0L, stats[0], 0L, stats[1], 0L };
+                            if (srcData.exists() && srcData.canRead()) {
+                                copyDirWithProgress(srcData, dstData, e.title, state);
+                            }
+                            if (srcObb.exists() && srcObb.canRead()) {
+                                copyDirWithProgress(srcObb, dstObb, e.title, state);
+                            }
+                            showProgress("Instalasi Selesai", e.title + " siap!", 100,
+                                    String.format(Locale.US, "Berhasil menyalin %.1f MB (%d file)",
+                                            state[0] / (1024.0 * 1024.0), state[2]));
+                            try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+                        }
+                    }
+
+                    final boolean finalOk = vmOk;
+                    final String finalErr = err;
+                    final int finalRoots = copiedRoots;
+                    hideProgress();
+                    mainHandler.post(new Runnable() {
+                        @Override public void run() {
+                            if (finalOk) {
+                                String msg = finalRoots > 0
+                                        ? "Game & data berhasil disalin ke VM! Silakan Unduh Mod."
+                                        : "APK terpasang di VM (data asli tidak ditemukan/kosong).";
+                                showToast(msg, Toast.LENGTH_LONG);
+                                showDetail(e);
+                            } else {
+                                showToast("Gagal Add Game: " + (finalErr != null ? finalErr : "Unknown error"), Toast.LENGTH_LONG);
+                            }
+                        }
+                    });
+                } catch (final Throwable t) {
+                    hideProgress();
+                    mainHandler.post(new Runnable() {
+                        @Override public void run() {
+                            showToast("Error instalasi: " + t.getMessage(), Toast.LENGTH_LONG);
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
     private void downloadMod(final ScriptEntry e, final Runnable onDone) {
         if (e.downloadUrl == null || e.downloadUrl.isEmpty()) {
             showToast("URL unduhan tidak tersedia (mode lokal)", Toast.LENGTH_SHORT);
@@ -1681,10 +1842,19 @@ public class FridaCatalogActivity extends Activity {
 
         final File scriptFile = resolveScriptFile(e);
         final boolean isDownloaded = scriptFile != null;
+        final boolean inVm = !e.pkg.isEmpty() && isPkgInstalledInVm(e.pkg);
 
         LinearLayout badges = new LinearLayout(this);
         badges.setGravity(Gravity.CENTER);
         badges.addView(badge("arm64-v8a (64-bit)", Color.parseColor("#451A1A"), Color.parseColor("#FCA5A5")));
+
+        TextView vmBadge = badge(inVm ? "VM: Siap" : "VM: Belum Di-Add",
+                inVm ? Color.parseColor("#064E3B") : Color.parseColor("#78350F"),
+                inVm ? Color.parseColor("#6EE7B7") : Color.parseColor("#FDE68A"));
+        LinearLayout.LayoutParams vblp = new LinearLayout.LayoutParams(-2, -2);
+        vblp.leftMargin = dp(8);
+        badges.addView(vmBadge, vblp);
+
         TextView st = badge(isDownloaded ? "Terunduh" : "Tidak diunduh",
                 isDownloaded ? Color.parseColor("#064E3B") : Color.parseColor("#334155"),
                 isDownloaded ? Color.parseColor("#6EE7B7") : Color.parseColor("#CBD5E1"));
@@ -1693,16 +1863,33 @@ public class FridaCatalogActivity extends Activity {
         badges.addView(st, stlp);
         infoCard.addView(badges);
 
+        Button addGameBtn = new Button(this);
+        addGameBtn.setText(inVm ? "Sync / Copy Ulang Data Game ke VM" : "Add Game ke VM (Install + Copy Data)");
+        addGameBtn.setTextColor(Color.WHITE);
+        addGameBtn.setTextSize(13);
+        addGameBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        addGameBtn.setBackground(cardBg(Color.parseColor(inVm ? "#1E40AF" : "#D97706"), 0, 10));
+        addGameBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                addGameToVmWithData(e);
+            }
+        });
+        LinearLayout.LayoutParams aglp = new LinearLayout.LayoutParams(-1, dp(42));
+        aglp.topMargin = dp(12);
+        infoCard.addView(addGameBtn, aglp);
+
         LinearLayout cacheRow = new LinearLayout(this);
         cacheRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(-1, -2);
-        crlp.topMargin = dp(12);
+        crlp.topMargin = dp(8);
 
         Button forceDlBtn = new Button(this);
         forceDlBtn.setText(isDownloaded ? "Paksa Unduh Ulang" : "Unduh Mod");
         forceDlBtn.setTextColor(Color.WHITE);
         forceDlBtn.setTextSize(12);
         forceDlBtn.setBackground(cardBg(Color.parseColor("#0284C7"), 0, 10));
+        forceDlBtn.setEnabled(inVm);
+        forceDlBtn.setAlpha(inVm ? 1.0f : 0.45f);
         forceDlBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 downloadMod(e, new Runnable() {
@@ -1768,12 +1955,16 @@ public class FridaCatalogActivity extends Activity {
         bottom.setPadding(dp(14), dp(10), dp(14), dp(14));
 
         final Button modBtn = new Button(this);
-        final String modBtnText = isDownloaded ? "Jalankan dengan Mod" : "Unduh & Jalankan dengan Mod";
+        final String modBtnText = !inVm
+                ? "Add Game ke VM Terlebih Dahulu"
+                : (isDownloaded ? "Jalankan dengan Mod" : "Unduh & Jalankan dengan Mod");
         modBtn.setText(modBtnText);
         modBtn.setTextColor(Color.WHITE);
         modBtn.setTextSize(14);
         modBtn.setTypeface(Typeface.DEFAULT_BOLD);
         modBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 12));
+        modBtn.setEnabled(inVm);
+        modBtn.setAlpha(inVm ? 1.0f : 0.45f);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, dp(46));
         mlp.bottomMargin = dp(8);
         modBtn.setOnClickListener(new View.OnClickListener() {
@@ -1809,6 +2000,8 @@ public class FridaCatalogActivity extends Activity {
         stdBtn.setTextColor(Color.parseColor("#60A5FA"));
         stdBtn.setTextSize(14);
         stdBtn.setBackground(cardBg(Color.parseColor("#0B1120"), Color.parseColor("#1D4ED8"), 12));
+        stdBtn.setEnabled(inVm);
+        stdBtn.setAlpha(inVm ? 1.0f : 0.45f);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, dp(44));
         stdBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
