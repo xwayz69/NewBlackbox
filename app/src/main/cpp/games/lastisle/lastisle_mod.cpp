@@ -24,6 +24,8 @@ constexpr uintptr_t OFF_RCC_TELEPORT      = 0x1F4D500;
 constexpr uintptr_t OFF_RCC_SET_POS       = 0x1F1CA64;
 constexpr uintptr_t OFF_TRY_DIG_STONE     = 0x25E6584;
 constexpr uintptr_t OFF_UPDATE_OPEN_BOX   = 0x1D611C8;
+constexpr uintptr_t OFF_RCC_GET_CAPSULE   = 0x1F12734;
+constexpr uintptr_t OFF_CC_SET_DETECT_COL = 0x3D914B0;
 constexpr uintptr_t OFF_GET_MAIN_CAM      = 0x3CC8B64;
 constexpr uintptr_t OFF_W2S               = 0x3CC7FF0;
 constexpr uintptr_t OFF_GET_CAM_W         = 0x3CC74EC;
@@ -70,6 +72,9 @@ void HookTryDigStone(void* self, int mineId, int toolId, float dmg, int instId) 
     }
     if (g_OrigTryDigStone) g_OrigTryDigStone(self, mineId, toolId, dmg, instId);
 }
+
+std::atomic<bool> g_NoClipEnabled{false};
+bool g_LastNoClipApplied = false;
 
 std::atomic<bool> g_FastOpenBoxEn{false};
 std::atomic<float> g_FastOpenBoxMult{10.0f};
@@ -565,6 +570,23 @@ void TryRunLastIsleEspOnUnityMain() {
 
 void HookCamUpdateInput(void* self, float frameTime) {
     ProcessPendingTeleports(core::GetIl2CppBase(), core::GetIl2CppHandle(), self);
+    if (core::IsValidPtr(self)) {
+        bool wantNoClip = g_NoClipEnabled.load(std::memory_order_relaxed);
+        if (wantNoClip != g_LastNoClipApplied) {
+            void* rcc = nullptr;
+            if (core::SafeRead((uintptr_t)self + 0x308, rcc) && core::IsValidPtr(rcc)) {
+                typedef void* (*GetCapFn)(void*);
+                typedef void (*SetDetColFn)(void*, int);
+                auto getCap = (GetCapFn)(core::GetIl2CppBase() + OFF_RCC_GET_CAPSULE);
+                auto setDetCol = (SetDetColFn)(core::GetIl2CppBase() + OFF_CC_SET_DETECT_COL);
+                void* cap = getCap(rcc);
+                if (core::IsValidPtr(cap)) {
+                    setDetCol(cap, wantNoClip ? 0 : 1);
+                    g_LastNoClipApplied = wantNoClip;
+                }
+            }
+        }
+    }
     TryRunLastIsleEspOnUnityMain();
     if (g_OrigCamUpdateInput) {
         g_OrigCamUpdateInput(self, frameTime);
@@ -654,6 +676,10 @@ public:
                 hooked = core::InstallInlineHook((void*)(libBase + OFF_TRY_DIG_STONE),
                                                  (void*)HookTryDigStone, (void**)&g_OrigTryDigStone);
             }
+            return true;
+        }
+        if (rule.type == "lastisle_noclip") {
+            g_NoClipEnabled.store(rule.enabled, std::memory_order_relaxed);
             return true;
         }
         if (rule.type == "lastisle_fast_open_box") {

@@ -15,18 +15,20 @@ const CONFIG = {
     AIM_ASSIST: true,               // Aim Assist + Aim Lock
     AIM_TARGET_MONSTER: true,
     AIM_TARGET_DEFENSE: true,
-    AIM_FOV: 0.22,
-    AIM_MAX_DISTANCE: 190,
-    AIM_SMOOTH: 1.0,
+    AIM_FOV: 0.09,
+    AIM_MAX_DISTANCE: 130,
+    AIM_SMOOTH: 0.85,
     TP_DISTANCE: 15.0,              // Jarak Teleport maju (meter)
     NO_RECOIL: true,                // CameraController/CameraState No Recoil
     ANTI_FALL_DAMAGE: true,         // CharacterHealth Anti Fall Damage
     UNDERWATER_MOVE: false,         // Swim.CanStartAbility = false (Jalan di air)
-    INFINITE_FUEL: false,           // Vehicle & Rideable Fuel Consume = 0
+    INFINITE_FUEL: true,           // Vehicle & Rideable Fuel Consume = 0
     FAST_GATHER: true,              // Fast gather length, auto-mining CD & StoneBorn duration
-    GATHER_DAMAGE_MULTIPLIER: 10.0, // Multiply TryDigStone gather damage (1.0 = normal)
-    FAST_OPEN_BOX_MULTIPLIER: 10.0, // Fast loot/open box progress bar (1.0 = normal)
-    CRAFT_TIME_MINUS_85: true       // Reduce craft/produce time by 85%
+    GATHER_DAMAGE_MULTIPLIER: 23.5, // Multiply TryDigStone gather damage (1.0 = normal)
+    FAST_OPEN_BOX_MULTIPLIER: 18.5, // Fast loot/open box progress bar (1.0 = normal)
+    CRAFT_TIME_MINUS_85: true,      // Reduce craft/produce time by 85%
+    NOCLIP_WALL: false,             // CharacterController.set_detectCollisions(false)
+    PLACE_EVERYWHERE: false         // uConstruct BuildingPlacer + Conditions bypass
 };
 
 function waitForModule(name, cb) {
@@ -190,6 +192,19 @@ waitForIl2CppReady((base) => {
                     if (v > 1) retval.replace(Math.max(1, Math.round(v * 0.15)));
                 }
             });
+        });
+    }
+
+    // Place Everywhere (Building)
+    if (CONFIG.PLACE_EVERYWHERE) {
+        safeRun("Place Everywhere", () => {
+            patchRetBool(base.add(0x1CA5D88), true); // BuildingPlacer.CurrentBuildingCanBePlaced
+            patchRetBool(base.add(0x1C95540), true); // BaseBuilding.CheckConditions
+            patchRetBool(base.add(0x1CB704C), true); // CheckForCollisionCondition.CheckCondition
+            patchRetBool(base.add(0x1CB87DC), true); // CheckForMultiCollisionCondition.CheckCondition
+            patchRetBool(base.add(0x1CB7F00), true); // CheckForGroundCondition.CheckCondition
+            patchRetBool(base.add(0x1CBAA24), true); // CheckForTerrainCondition.CheckCondition
+            patchRetBool(base.add(0x26FD274), true); // BuildingGroup.CheckBuildingInsideIslandBox
         });
     }
 
@@ -879,6 +894,17 @@ waitForIl2CppReady((base) => {
                     this.camCtrl = args[0];
                     try {
                         processPendingTeleports(this.camCtrl);
+                        if (CONFIG.NOCLIP_WALL && this.camCtrl && !this.camCtrl.isNull()) {
+                            try {
+                                const rcc = this.camCtrl.add(0x308).readPointer();
+                                if (!rcc.isNull()) {
+                                    const getCap = new NativeFunction(base.add(0x1F12734), "pointer", ["pointer"]);
+                                    const setDetCol = new NativeFunction(base.add(0x3D914B0), "void", ["pointer", "int"]);
+                                    const cap = getCap(rcc);
+                                    if (!cap.isNull()) setDetCol(cap, 0);
+                                }
+                            } catch (_) {}
+                        }
                         if (scanStep < 13) {
                             const now = Date.now();
                             if (now - lastScan > 450) {
@@ -1418,7 +1444,7 @@ waitForIl2CppReady((base) => {
                         sendLine("LOOTS:" + lootsStr + "\n");
                     }
 
-                    const curFov = CONFIG.AIM_ASSIST ? CONFIG.AIM_FOV : 0.15;
+                    const curFov = CONFIG.AIM_ASSIST ? CONFIG.AIM_FOV : 0.09;
                     const curHud = "P:" + players.size + " G:" + gathers.size + " M:" + monsters.size + " L:" + loots.size + " A:" + anchors.size + " D:" + turrets.size + " | W2S:" + esp.length;
                     let pkt = "";
                     if (curFov !== lastSentFov) {

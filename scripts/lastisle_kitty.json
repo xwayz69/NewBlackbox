@@ -174,6 +174,45 @@
       "value": 10.0,
       "slider": true,
       "enabled": true
+    },
+    {
+      "id": "noclip_wall",
+      "label": "NoClip (No Wall Collision)",
+      "type": "lastisle_noclip",
+      "offset": "0x3D914B0",
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_placer",
+      "label": "Place Everywhere (Building)",
+      "type": "hook_ret_bool",
+      "offset": "0x1CA5D88",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_conds",
+      "label": "Place Everywhere (Ignore Conditions)",
+      "type": "hook_ret_bool",
+      "offset": "0x1C95540",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_col",
+      "label": "Place Everywhere (Ignore Collision)",
+      "type": "hook_ret_bool",
+      "offset": "0x1CB704C",
+      "value": 1,
+      "enabled": false
+    },
+    {
+      "id": "place_everywhere_ground",
+      "label": "Place Everywhere (Ignore Ground)",
+      "type": "hook_ret_bool",
+      "offset": "0x1CB7F00",
+      "value": 1,
+      "enabled": false
     }
   ]
 }
