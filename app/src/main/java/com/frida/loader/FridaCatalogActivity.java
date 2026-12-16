@@ -1,9 +1,12 @@
 package com.frida.loader;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -14,6 +17,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -1567,6 +1571,25 @@ public class FridaCatalogActivity extends Activity {
         }).start();
     }
 
+    private static final int REQ_SAF_DATA_TREE = 2001;
+    private ScriptEntry pendingSafEntry;
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SAF_DATA_TREE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri treeUri = data.getData();
+            final ScriptEntry entry = pendingSafEntry;
+            pendingSafEntry = null;
+            if (entry != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Throwable ignored) {}
+                copyDataViaSafAsync(entry, treeUri);
+            }
+        }
+    }
+
     private static void collectFileStats(File dir, long[] outBytesAndCount) {
         if (dir == null || !dir.exists()) return;
         if (dir.isFile()) {
@@ -1582,7 +1605,7 @@ public class FridaCatalogActivity extends Activity {
     }
 
     private void copyDirWithProgress(File src, File dst, final String title,
-                                     long[] state /* [copiedBytes, totalBytes, copiedFiles, totalFiles, lastUiMs] */) throws Exception {
+                                     long[] state /* [copiedBytes, totalBytes, copiedFiles, totalFiles, lastUiMs, skippedFiles] */) {
         if (src == null || !src.exists()) return;
         if (src.isDirectory()) {
             if (!dst.exists()) dst.mkdirs();
@@ -1622,8 +1645,151 @@ public class FridaCatalogActivity extends Activity {
                 }
             }
             os.flush();
+            state[2] += 1;
+        } catch (Throwable t) {
+            state[5] += 1;
+            if (dst.exists() && dst.length() == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                dst.delete();
+            }
         }
-        state[2] += 1;
+    }
+
+    private void promptSafDataCopy(final ScriptEntry e) {
+        new AlertDialog.Builder(this)
+                .setTitle("Izin Folder Android/data")
+                .setMessage("Android memblokir akses file langsung ke Android/data/" + e.pkg
+                        + ".\n\nKlik 'Pilih Folder' lalu tap 'Gunakan Folder Ini' (Use this folder) untuk menyalin data game secara offline.")
+                .setPositiveButton("Pilih Folder", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        pendingSafEntry = e;
+                        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            String docId = "primary:Android/data/" + e.pkg;
+                            Uri initialUri = DocumentsContract.buildDocumentUri(
+                                    "com.android.externalstorage.documents", docId);
+                            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri);
+                        }
+                        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                        try {
+                            startActivityForResult(intent, REQ_SAF_DATA_TREE);
+                        } catch (Exception ex) {
+                            showToast("Gagal membuka pemilih folder: " + ex.getMessage(), Toast.LENGTH_LONG);
+                        }
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void collectSafStats(Uri treeUri, String docId, long[] outBytesAndCount) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (Cursor c = getContentResolver().query(childrenUri, proj, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                String cid = c.getString(0);
+                String mime = c.getString(1);
+                long sz = c.getLong(2);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    collectSafStats(treeUri, cid, outBytesAndCount);
+                } else {
+                    outBytesAndCount[0] += Math.max(0L, sz);
+                    outBytesAndCount[1] += 1;
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void copySafTreeRecursive(Uri treeUri, String docId, File dstDir, String title, long[] state) {
+        if (!dstDir.exists()) dstDir.mkdirs();
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+        };
+        try (Cursor c = getContentResolver().query(childrenUri, proj, null, null, null)) {
+            if (c == null) return;
+            byte[] buf = new byte[65536];
+            while (c.moveToNext()) {
+                String cid = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                long sz = c.getLong(3);
+                if (name == null || name.isEmpty()) continue;
+                File target = new File(dstDir, name);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    copySafTreeRecursive(treeUri, cid, target, title, state);
+                } else {
+                    if (target.exists() && sz > 0 && target.length() == sz) {
+                        state[0] += sz;
+                        state[2] += 1;
+                        continue;
+                    }
+                    Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cid);
+                    try (InputStream is = getContentResolver().openInputStream(fileUri);
+                         FileOutputStream os = new FileOutputStream(target, false)) {
+                        if (is != null) {
+                            int n;
+                            while ((n = is.read(buf)) > 0) {
+                                os.write(buf, 0, n);
+                                state[0] += n;
+                                long now = System.currentTimeMillis();
+                                if (now - state[4] >= 250) {
+                                    state[4] = now;
+                                    int pct = state[1] > 0 ? (int) (10 + (state[0] * 90L / state[1])) : 50;
+                                    String detail = String.format(Locale.US, "%.1f MB / %.1f MB (%d/%d file) • %s",
+                                            state[0] / (1024.0 * 1024.0),
+                                            state[1] / (1024.0 * 1024.0),
+                                            state[2], state[3], name);
+                                    showProgress("Instalasi Data Game",
+                                            "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
+                                            Math.min(99, pct), detail);
+                                }
+                            }
+                            os.flush();
+                            state[2] += 1;
+                        }
+                    } catch (Throwable t) {
+                        state[5] += 1;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void copyDataViaSafAsync(final ScriptEntry e, final Uri treeUri) {
+        showProgress("Instalasi Data Game",
+                "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
+                10, "Memindai folder yang dipilih...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                long[] stats = new long[2];
+                collectSafStats(treeUri, rootDocId, stats);
+                long[] state = new long[] { 0L, stats[0], 0L, stats[1], 0L, 0L };
+                File dstData = new File(BEnvironment.getExternalUserDir(0), "Android/data/" + e.pkg);
+                copySafTreeRecursive(treeUri, rootDocId, dstData, e.title, state);
+                showProgress("Instalasi Selesai", e.title + " siap!", 100,
+                        String.format(Locale.US, "Berhasil menyalin %.1f MB (%d file)",
+                                state[0] / (1024.0 * 1024.0), state[2]));
+                try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+                hideProgress();
+                final long copied = state[2];
+                mainHandler.post(new Runnable() {
+                    @Override public void run() {
+                        showToast("Berhasil menyalin " + copied + " file ke VM!", Toast.LENGTH_LONG);
+                        showDetail(e);
+                    }
+                });
+            }
+        }).start();
     }
 
     private void addGameToVmWithData(final ScriptEntry e) {
@@ -1705,36 +1871,60 @@ public class FridaCatalogActivity extends Activity {
                             copiedRoots++;
                         }
 
+                        long copiedCount = 0;
+                        long skippedCount = 0;
                         if (stats[0] > 0) {
-                            long[] state = new long[] { 0L, stats[0], 0L, stats[1], 0L };
+                            long[] state = new long[] { 0L, stats[0], 0L, stats[1], 0L, 0L };
                             if (srcData.exists() && srcData.canRead()) {
                                 copyDirWithProgress(srcData, dstData, e.title, state);
                             }
                             if (srcObb.exists() && srcObb.canRead()) {
                                 copyDirWithProgress(srcObb, dstObb, e.title, state);
                             }
+                            copiedCount = state[2];
+                            skippedCount = state[5];
                             showProgress("Instalasi Selesai", e.title + " siap!", 100,
                                     String.format(Locale.US, "Berhasil menyalin %.1f MB (%d file)",
                                             state[0] / (1024.0 * 1024.0), state[2]));
                             try { Thread.sleep(400); } catch (InterruptedException ignored) {}
                         }
+
+                        final boolean needSaf = (copiedCount == 0 && skippedCount > 0)
+                                || (copiedRoots == 0 && Build.VERSION.SDK_INT >= 30);
+                        hideProgress();
+                        final boolean finalOk = vmOk;
+                        final String finalErr = err;
+                        final long finalCopied = copiedCount;
+                        final long finalSkipped = skippedCount;
+                        mainHandler.post(new Runnable() {
+                            @Override public void run() {
+                                if (!finalOk) {
+                                    showToast("Gagal Add Game: " + (finalErr != null ? finalErr : "Unknown error"), Toast.LENGTH_LONG);
+                                    return;
+                                }
+                                if (needSaf) {
+                                    showDetail(e);
+                                    promptSafDataCopy(e);
+                                    return;
+                                }
+                                String msg = finalCopied > 0
+                                        ? String.format(Locale.US, "Game & %d file data disalin ke VM%s!",
+                                                finalCopied, finalSkipped > 0 ? " (" + finalSkipped + " dilewati)" : "")
+                                        : "APK terpasang di VM (data asli kosong).";
+                                showToast(msg, Toast.LENGTH_LONG);
+                                showDetail(e);
+                            }
+                        });
+                        return;
                     }
 
                     final boolean finalOk = vmOk;
                     final String finalErr = err;
-                    final int finalRoots = copiedRoots;
                     hideProgress();
                     mainHandler.post(new Runnable() {
                         @Override public void run() {
-                            if (finalOk) {
-                                String msg = finalRoots > 0
-                                        ? "Game & data berhasil disalin ke VM! Silakan Unduh Mod."
-                                        : "APK terpasang di VM (data asli tidak ditemukan/kosong).";
-                                showToast(msg, Toast.LENGTH_LONG);
-                                showDetail(e);
-                            } else {
-                                showToast("Gagal Add Game: " + (finalErr != null ? finalErr : "Unknown error"), Toast.LENGTH_LONG);
-                            }
+                            showToast("Gagal Add Game: " + (finalErr != null ? finalErr : "Unknown error"), Toast.LENGTH_LONG);
+                            if (finalOk) showDetail(e);
                         }
                     });
                 } catch (final Throwable t) {
