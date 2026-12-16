@@ -68,17 +68,18 @@ public class IOCore {
     public String redirectPath(String path) {
         if (TextUtils.isEmpty(path))
             return path;
-        if (path.contains("/blackbox/")) {
-            return path;
-        }
         String search = sBlackTree.search(path);
         if (!TextUtils.isEmpty(search))
             return path;
 
         
         String key = mTrieTree.search(path);
-        if (!TextUtils.isEmpty(key))
+        if (!TextUtils.isEmpty(key)) {
+            if (path.contains("/blackbox/") && !key.contains("/blackbox/")) {
+                return path;
+            }
             path = path.replace(key, Objects.requireNonNull(mRedirectMap.get(key)));
+        }
 
         return path;
     }
@@ -140,14 +141,21 @@ public class IOCore {
 
             if (BlackBoxCore.getContext().getExternalCacheDir() != null && context.getExternalCacheDir() != null) {
                 File external = BEnvironment.getExternalUserDir(BlackBoxCore.getUserId());
+                String realDataDir = String.format("/storage/emulated/%d/Android/data/%s", systemUserId, packageName);
+                String realObbDir = String.format("/storage/emulated/%d/Android/obb/%s", systemUserId, packageName);
+                String virtualDataDir = external.getAbsolutePath() + "/Android/data/" + packageName;
+                String virtualObbDir = external.getAbsolutePath() + "/Android/obb/" + packageName;
 
-                // Bypass Android/data & Android/obb for this package so games read/write
-                // directly to host /storage/emulated/<user>/Android/{data,obb}/<pkg>
-                // without re-downloading large game assets inside BlackBox.
+                // Bypass direct host Android/data & Android/obb paths
                 get().addBypassRedirect(String.format("/sdcard/Android/data/%s", packageName));
-                get().addBypassRedirect(String.format("/storage/emulated/%d/Android/data/%s", systemUserId, packageName));
+                get().addBypassRedirect(realDataDir);
                 get().addBypassRedirect(String.format("/sdcard/Android/obb/%s", packageName));
-                get().addBypassRedirect(String.format("/storage/emulated/%d/Android/obb/%s", systemUserId, packageName));
+                get().addBypassRedirect(realObbDir);
+
+                // Also redirect virtual StorageVolume paths (.../blackbox/.../Android/{data,obb}/<pkg>)
+                // back to host /storage/emulated/<user>/Android/{data,obb}/<pkg>.
+                rule.put(virtualDataDir, realDataDir);
+                rule.put(virtualObbDir, realObbDir);
 
                 rule.put("/sdcard", external.getAbsolutePath());
                 rule.put(String.format("/storage/emulated/%d", systemUserId), external.getAbsolutePath());
