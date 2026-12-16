@@ -73,7 +73,7 @@ function safeRun(label, fn) {
 function patchRetBool(addr, val) {
     try {
         Interceptor.attach(addr, {
-            onLeave(retval) { retval.replace(val ? 1 : 25.0); }
+            onLeave(retval) { retval.replace(val ? 1 : 0); }
         });
     } catch (e) {
         console.log("[LastIsle WARN] attach bool " + addr + ": " + e.message);
