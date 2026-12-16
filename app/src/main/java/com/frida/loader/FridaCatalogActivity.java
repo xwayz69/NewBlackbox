@@ -1363,6 +1363,16 @@ public class FridaCatalogActivity extends Activity {
         }
     }
 
+    private boolean isGameAddedToVm(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        return prefs.getBoolean("vm_added_" + pkg, false) && isPkgInstalledInVm(pkg);
+    }
+
+    private void markGameAddedToVm(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        prefs.edit().putBoolean("vm_added_" + pkg, true).apply();
+    }
+
     private boolean isPkgInstalledOnHost(String pkg) {
         try {
             getPackageManager().getPackageInfo(pkg, 0);
@@ -1512,6 +1522,13 @@ public class FridaCatalogActivity extends Activity {
         }
         final boolean gameReady = isPkgInstalledInVm(pkg);
         if (gameReady) {
+            String prevPkg = prefs.getString("last_launched_pkg", "");
+            if (!prevPkg.isEmpty() && !prevPkg.equals(pkg)) {
+                try {
+                    BlackBoxCore.get().stopPackage(prevPkg, 0);
+                } catch (Throwable ignored) {}
+            }
+            prefs.edit().putString("last_launched_pkg", pkg).apply();
             if (withMod) ensureOverlayStarted();
             else stopOverlayService();
             BlackBoxCore.get().launchApk(pkg, 0);
@@ -1784,6 +1801,7 @@ public class FridaCatalogActivity extends Activity {
                 final long copied = state[2];
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
+                        markGameAddedToVm(e.pkg);
                         showToast("Berhasil menyalin " + copied + " file ke VM!", Toast.LENGTH_LONG);
                         showDetail(e);
                     }
@@ -1903,10 +1921,12 @@ public class FridaCatalogActivity extends Activity {
                                     return;
                                 }
                                 if (needSaf) {
+                                    markGameAddedToVm(e.pkg);
                                     showDetail(e);
                                     promptSafDataCopy(e);
                                     return;
                                 }
+                                markGameAddedToVm(e.pkg);
                                 String msg = finalCopied > 0
                                         ? String.format(Locale.US, "Game & %d file data disalin ke VM%s!",
                                                 finalCopied, finalSkipped > 0 ? " (" + finalSkipped + " dilewati)" : "")
@@ -2054,7 +2074,7 @@ public class FridaCatalogActivity extends Activity {
 
         final File scriptFile = resolveScriptFile(e);
         final boolean isDownloaded = scriptFile != null;
-        final boolean inVm = !e.pkg.isEmpty() && isPkgInstalledInVm(e.pkg);
+        final boolean inVm = !e.pkg.isEmpty() && isGameAddedToVm(e.pkg);
 
         LinearLayout badges = new LinearLayout(this);
         badges.setGravity(Gravity.CENTER);
