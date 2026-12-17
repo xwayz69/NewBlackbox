@@ -15,6 +15,18 @@
         "Aim Assist (MainCamera LookDirection)"
       ]
     },
+    
+    {
+      "id": "Pixel World",
+      "title": "Pixel World",
+      "package": "com.kukouri.wizworld",
+      "version": "x.x.x",
+      "file": "zz.json",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/xx.json",
+      "features": [
+        "test"
+      ]
+    },
     {
       "id": "ffmax",
       "title": "Free Fire MAX",
