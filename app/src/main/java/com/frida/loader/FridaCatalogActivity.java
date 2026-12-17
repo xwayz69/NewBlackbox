@@ -595,7 +595,8 @@ public class FridaCatalogActivity extends Activity {
                 final Map<String, ScriptEntry> merged = new LinkedHashMap<>();
                 String banner = "Katalog Online Aktif";
                 try {
-                    String json = httpGet(CATALOG_URL);
+                    String sep = CATALOG_URL.contains("?") ? "&" : "?";
+                    String json = httpGet(CATALOG_URL + sep + "t=" + System.currentTimeMillis());
                     JSONObject root = new JSONObject(json);
                     JSONArray mods = root.optJSONArray("mods");
                     if (mods != null) {
@@ -1972,10 +1973,12 @@ public class FridaCatalogActivity extends Activity {
             public void run() {
                 try {
                     File dst = getModCacheFile(e.fileName);
-                    boolean ok = downloadBinaryTo(e.downloadUrl, dst, "Mengunduh Mod", "Mengunduh " + e.fileName + "...");
+                    String dlSep = e.downloadUrl.contains("?") ? "&" : "?";
+                    String freshUrl = e.downloadUrl + dlSep + "t=" + System.currentTimeMillis();
+                    boolean ok = downloadBinaryTo(freshUrl, dst, "Mengunduh Mod", "Mengunduh " + e.fileName + "...");
                     if (!ok) {
                         showProgress("Mengunduh Mod", "Mengunduh " + e.fileName + "...", -1, "Mengambil data mod...");
-                        String content = httpGet(e.downloadUrl);
+                        String content = httpGet(freshUrl);
                         try (FileOutputStream fos = new FileOutputStream(dst, false)) {
                             fos.write(content.getBytes(StandardCharsets.UTF_8));
                             fos.flush();
