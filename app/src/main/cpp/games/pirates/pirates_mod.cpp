@@ -19,7 +19,7 @@
 
 namespace {
 
-constexpr uintptr_t OFF_BATTLE_UPDATE     = 0x467185C;
+constexpr uintptr_t OFF_CAMERA_UPDATE     = 0x47753B4;
 constexpr uintptr_t OFF_GET_MAIN_CAM      = 0x8631614;
 constexpr uintptr_t OFF_W2S_INJECTED      = 0x86307F4;
 constexpr uintptr_t OFF_GET_CAM_W         = 0x862F29C;
@@ -125,7 +125,7 @@ inline void* GetUnityNativePtr(void* managedObj) {
     return nativePtr;
 }
 
-void PiratesEspTick(void* battleCtrl, uintptr_t realBase, void* il2cppHandle) {
+void PiratesEspTick(void* camSysCtrl, uintptr_t realBase, void* il2cppHandle) {
     if (!realBase) return;
     static void* typeCharCtrl  = nullptr;
     static void* typeChestCtrl = nullptr;
@@ -164,11 +164,8 @@ void PiratesEspTick(void* battleCtrl, uintptr_t realBase, void* il2cppHandle) {
     auto isDeadFn   = (IsDeadFn)(realBase + OFF_IS_DEAD);
 
     void* cam = nullptr;
-    if (core::IsValidPtr(battleCtrl)) {
-        void* camSys = nullptr;
-        if (core::SafeRead((uintptr_t)battleCtrl + 0x88, camSys) && core::IsValidPtr(camSys)) {
-            core::SafeRead((uintptr_t)camSys + 0x38, cam);
-        }
+    if (core::IsValidPtr(camSysCtrl)) {
+        core::SafeRead((uintptr_t)camSysCtrl + 0x38, cam);
     }
     if (!core::IsValidPtr(cam)) {
         cam = getMainCam();
@@ -286,10 +283,10 @@ void PiratesEspTick(void* battleCtrl, uintptr_t realBase, void* il2cppHandle) {
     core::QueueBridgeLines(batch);
 }
 
-typedef void (*BattleUpdateFn)(void*);
-BattleUpdateFn g_OrigBattleUpdate = nullptr;
-void HookBattleUpdate(void* self) {
-    if (g_OrigBattleUpdate) g_OrigBattleUpdate(self);
+typedef void (*CamUpdateFn)(void*);
+CamUpdateFn g_OrigCamUpdate = nullptr;
+void HookCameraUpdate(void* self) {
+    if (g_OrigCamUpdate) g_OrigCamUpdate(self);
     const auto& esp = core::GetEspSettings();
     uintptr_t realBase = g_RealBase.load(std::memory_order_relaxed);
     if (!esp.espEnabled.load(std::memory_order_relaxed) || !realBase) return;
@@ -332,7 +329,7 @@ void EnsurePiratesHooks(uintptr_t libBase, void* il2cppHandle) {
     if (!realBase) return;
 
     if (!g_AllHooksInstalled.exchange(true)) {
-        core::InstallInlineHook((void*)(realBase + OFF_BATTLE_UPDATE),     (void*)HookBattleUpdate,    (void**)&g_OrigBattleUpdate);
+        core::InstallInlineHook((void*)(realBase + OFF_CAMERA_UPDATE),     (void*)HookCameraUpdate,    (void**)&g_OrigCamUpdate);
         core::InstallInlineHook((void*)(realBase + OFF_IS_IMMORTAL),       (void*)HookIsImmortal,      (void**)&g_OrigIsImmortal);
         core::InstallInlineHook((void*)(realBase + OFF_CALC_ATK_DMG),      (void*)HookCalcAtkDmg,      (void**)&g_OrigCalcAtkDmg);
         core::InstallInlineHook((void*)(realBase + OFF_APPLY_CRIT),        (void*)HookApplyCrit,       (void**)&g_OrigApplyCrit);

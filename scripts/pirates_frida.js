@@ -295,7 +295,8 @@ waitForIl2CppReady((base, il2cppMod) => {
         let lastTick = 0;
         let inTick = false;
 
-        Interceptor.attach(base.add(0x467185C), { // BattleController.Update
+        ensureBridge();
+        Interceptor.attach(base.add(0x47753B4), { // CameraSystemController.Update
             onEnter(args) {
                 if (!CONFIG.ESP_OVERLAY || inTick) return;
                 const now = Date.now();
@@ -303,14 +304,15 @@ waitForIl2CppReady((base, il2cppMod) => {
                 lastTick = now;
                 inTick = true;
                 try {
-                    const battleCtrl = args[0];
+                    const camSys = args[0];
                     let cam = ptr(0);
-                    if (battleCtrl && !battleCtrl.isNull()) {
-                        const camSys = battleCtrl.add(0x88).readPointer();
-                        if (!camSys.isNull()) cam = camSys.add(0x38).readPointer();
+                    if (camSys && !camSys.isNull()) {
+                        cam = camSys.add(0x38).readPointer();
                     }
                     if (cam.isNull()) cam = getMainCam();
-                    if (!cam.isNull()) {
+                    if (cam.isNull()) {
+                        sendLine("HUD:Pirates | cam=null\nESP:[]\n");
+                    } else {
                         const camNative = cam.add(0x10).readPointer();
                         const cw = getCamW(cam);
                         const ch = getCamH(cam);
@@ -402,7 +404,9 @@ waitForIl2CppReady((base, il2cppMod) => {
                             sendLine("HUD:Pirates | Units:" + uCnt + " Chest:" + cCnt + "\nESP:" + JSON.stringify(esp) + "\n");
                         }
                     }
-                } catch (_) {}
+                } catch (e) {
+                    sendLine("HUD:Pirates ERR: " + e.message + "\n");
+                }
                 inTick = false;
             }
         });
