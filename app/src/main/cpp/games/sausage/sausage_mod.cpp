@@ -18,6 +18,7 @@
 
 namespace {
 
+constexpr float kPi = 3.14159265358979323846f;
 constexpr uintptr_t OFF_GET_MAIN_CAM       = 0xDE935D8;
 constexpr uintptr_t OFF_W2S_INJECTED       = 0xDE92A64;
 constexpr uintptr_t OFF_GET_CAM_W          = 0xDE91F60;
@@ -282,8 +283,8 @@ void SausageEspTick(void* camCtrl, uintptr_t realBase, void* il2cppHandle) {
         float dz = bestTarget.z - camPos.z;
         float horiz = hypotf(dx, dz);
         if (horiz > 0.01f) {
-            float targetYaw = atan2f(dx, dz) * (180.0f / (float)M_PI);
-            float targetPitch = -atan2f(dy, horiz) * (180.0f / (float)M_PI);
+            float targetYaw = atan2f(dx, dz) * (180.0f / kPi);
+            float targetPitch = -atan2f(dy, horiz) * (180.0f / kPi);
 
             float qx_y = 0.0f, qx_w = 1.0f, qy_x = 0.0f, qy_w = 1.0f;
             core::SafeRead((uintptr_t)camCtrl + 0xA4, qx_y);
@@ -291,23 +292,23 @@ void SausageEspTick(void* camCtrl, uintptr_t realBase, void* il2cppHandle) {
             core::SafeRead((uintptr_t)camCtrl + 0xB0, qy_x);
             core::SafeRead((uintptr_t)camCtrl + 0xBC, qy_w);
 
-            float curYaw = atan2f(2.0f * qx_w * qx_y, 1.0f - 2.0f * qx_y * qx_y) * (180.0f / (float)M_PI);
-            float curPitch = atan2f(2.0f * qy_w * qy_x, 1.0f - 2.0f * qy_x * qy_x) * (180.0f / (float)M_PI);
+            float curYaw = atan2f(2.0f * qx_w * qx_y, 1.0f - 2.0f * qx_y * qx_y) * (180.0f / kPi);
+            float curPitch = atan2f(2.0f * qy_w * qy_x, 1.0f - 2.0f * qy_x * qy_x) * (180.0f / kPi);
 
             float newYaw = LerpAngleDeg(curYaw, targetYaw, smooth);
             float newPitch = LerpAngleDeg(curPitch, targetPitch, smooth);
             if (newPitch > 80.0f) newPitch = 80.0f;
             if (newPitch < -80.0f) newPitch = -80.0f;
 
-            float halfY = (newYaw * (float)M_PI / 180.0f) * 0.5f;
+            float halfY = (newYaw * kPi / 180.0f) * 0.5f;
             float sinY = sinf(halfY), cosY = cosf(halfY);
             core::Quat qYaw{0.0f, sinY, 0.0f, cosY};
-            core::SafeWrite((uintptr_t)camCtrl + 0xA0, qYaw);
+            memcpy((void*)((uintptr_t)camCtrl + 0xA0), &qYaw, sizeof(qYaw));
 
-            float halfP = (newPitch * (float)M_PI / 180.0f) * 0.5f;
+            float halfP = (newPitch * kPi / 180.0f) * 0.5f;
             float sinP = sinf(halfP), cosP = cosf(halfP);
             core::Quat qPitch{sinP, 0.0f, 0.0f, cosP};
-            core::SafeWrite((uintptr_t)camCtrl + 0xB0, qPitch);
+            memcpy((void*)((uintptr_t)camCtrl + 0xB0), &qPitch, sizeof(qPitch));
 
             void* lookX = nullptr;
             void* lookY = nullptr;
