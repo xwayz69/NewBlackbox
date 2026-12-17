@@ -1,0 +1,44 @@
+{
+  "lib": "libil2cpp.so",
+  "patches": [
+    {
+      "id": "esp_overlay",
+      "label": "ESP Enemy & Bot (Skip 1 Party)",
+      "type": "esp_sausage",
+      "offset": "0x8083768",
+      "enabled": true
+    },
+    {
+      "id": "esp_fov",
+      "label": "Aim FOV Circle",
+      "type": "esp_fov",
+      "offset": "0x0",
+      "value": 0.25,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "aim_assist",
+      "label": "Aim Assist (Skip 1 Party)",
+      "type": "aim_assist",
+      "offset": "0x0",
+      "enabled": true
+    },
+    {
+      "id": "aim_smooth",
+      "label": "Aim Smoothness",
+      "type": "aim_smooth",
+      "offset": "0x0",
+      "value": 0.35,
+      "slider": true,
+      "enabled": true
+    },
+    {
+      "id": "no_recoil",
+      "label": "No Recoil (MethodInfo Swap)",
+      "type": "sausage_no_recoil",
+      "offset": "0x5F341C4",
+      "enabled": true
+    }
+  ]
+}

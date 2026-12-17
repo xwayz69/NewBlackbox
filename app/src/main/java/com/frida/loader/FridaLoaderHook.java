@@ -39,6 +39,7 @@ public class FridaLoaderHook {
         libs.put("com.shimmergames.tenants.gp", "mod_tenants");
         libs.put("com.hayagames.luvplace", "mod_luvplace");
         libs.put("com.heliogames.pirates", "mod_pirates");
+        libs.put("com.GlobalSoFunny.Sausage", "mod_sausage");
         GAME_NATIVE_LIBS = Collections.unmodifiableMap(libs);
     }
 

@@ -226,4 +226,65 @@ uintptr_t ResolveIl2CppMethodBySym(uintptr_t base, void* handle, const std::stri
     return 0;
 }
 
+bool SwapIl2CppMethodBySym(uintptr_t base, void* handle, const std::string& symSpec, void* newFn, void** outOrigFn) {
+    if (!newFn) return false;
+    size_t sep = symSpec.find("::");
+    if (sep == std::string::npos) return false;
+    std::string fullCls = symSpec.substr(0, sep);
+    std::string methodName = symSpec.substr(sep + 2);
+    std::string ns, cls;
+    size_t dot = fullCls.rfind('.');
+    if (dot != std::string::npos) {
+        ns = fullCls.substr(0, dot);
+        cls = fullCls.substr(dot + 1);
+    } else {
+        cls = fullCls;
+    }
+
+    typedef void* (*DomainGetFn)();
+    typedef void* (*ThreadAttachFn)(void*);
+    typedef void** (*DomainGetAsmsFn)(void*, size_t*);
+    typedef void* (*AsmGetImgFn)(void*);
+    typedef void* (*ClassFromNameFn)(void*, const char*, const char*);
+    typedef void* (*GetMethodsFn)(void*, void**);
+    typedef const char* (*MethodGetNameFn)(void*);
+
+    auto domainGet = (DomainGetFn)ResolveIl2CppExport(base, handle, "il2cpp_domain_get");
+    auto threadAttach = (ThreadAttachFn)ResolveIl2CppExport(base, handle, "il2cpp_thread_attach");
+    auto domainAsms = (DomainGetAsmsFn)ResolveIl2CppExport(base, handle, "il2cpp_domain_get_assemblies");
+    auto asmImg = (AsmGetImgFn)ResolveIl2CppExport(base, handle, "il2cpp_assembly_get_image");
+    auto classFromName = (ClassFromNameFn)ResolveIl2CppExport(base, handle, "il2cpp_class_from_name");
+    auto getMethods = (GetMethodsFn)ResolveIl2CppExport(base, handle, "il2cpp_class_get_methods");
+    auto methodGetName = (MethodGetNameFn)ResolveIl2CppExport(base, handle, "il2cpp_method_get_name");
+    if (!domainGet || !domainAsms || !asmImg || !classFromName || !getMethods || !methodGetName) {
+        return false;
+    }
+    void* dom = domainGet();
+    if (!dom) return false;
+    if (threadAttach) threadAttach(dom);
+
+    size_t cnt = 0;
+    void** asms = domainAsms(dom, &cnt);
+    for (size_t i = 0; i < cnt; ++i) {
+        void* img = asmImg(asms[i]);
+        if (!img) continue;
+        void* klass = classFromName(img, ns.c_str(), cls.c_str());
+        if (!klass) continue;
+        void* iter = nullptr;
+        void* m = nullptr;
+        while ((m = getMethods(klass, &iter)) != nullptr) {
+            const char* mn = methodGetName(m);
+            if (mn && methodName == mn) {
+                void* orig = *(void**)m;
+                if (orig) {
+                    if (outOrigFn) *outOrigFn = orig;
+                    *(void**)m = newFn;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace core

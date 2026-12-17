@@ -112,6 +112,19 @@
         "Godmode, Damage Multiplier & Always Critical",
         "Unlimited Durability, Free Energy & Fast Loot"
       ]
+    },
+    {
+      "id": "sausage",
+      "title": "Sausage Man",
+      "package": "com.GlobalSoFunny.Sausage",
+      "version": "25.79",
+      "file": "sausage_kitty.json",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/sausage_kitty.json",
+      "features": [
+        "MethodInfo Pointer Swap (Zero .text Hook)",
+        "ESP Enemy & Bot (Skip 1 Party / Team)",
+        "No Recoil & Aim Assist + FOV Circle"
+      ]
     }
   ]
 }
