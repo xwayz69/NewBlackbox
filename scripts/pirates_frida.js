@@ -242,12 +242,15 @@ waitForIl2CppReady((base, il2cppMod) => {
 
         let bridgeOut = null;
         let connecting = false;
+        let writing = false;
+        let pendingMsg = null;
         function ensureBridge() {
             if (bridgeOut || connecting) return;
             connecting = true;
-            Socket.connect({ family: "ipv4", host: "127.0.0.1", port: 27055 }).then((conn) => {
+            Socket.connect({ host: "127.0.0.1", port: 27055 }).then((conn) => {
                 bridgeOut = conn.output;
                 connecting = false;
+                writing = false;
                 const inp = conn.input;
                 let rxBuf = "";
                 function readNext() {
@@ -274,17 +277,39 @@ waitForIl2CppReady((base, il2cppMod) => {
                     }).catch(() => {});
                 }
                 readNext();
+                sendLine("LOG:[Pirates] ESP Bridge Connected!\n");
             }).catch(() => { connecting = false; });
         }
 
-        function sendLine(msg) {
-            ensureBridge();
-            if (!bridgeOut) return;
+        function flushWrite() {
+            if (!bridgeOut || writing || !pendingMsg) return;
+            const str = pendingMsg;
+            pendingMsg = null;
+            writing = true;
             try {
-                const bytes = [];
-                for (let i = 0; i < msg.length; i++) bytes.push(msg.charCodeAt(i) & 0xFF);
-                bridgeOut.write(bytes).catch(() => { bridgeOut = null; });
-            } catch (_) { bridgeOut = null; }
+                const utf8 = unescape(encodeURIComponent(str));
+                const buf = new Uint8Array(utf8.length);
+                for (let i = 0; i < utf8.length; i++) buf[i] = utf8.charCodeAt(i) & 0xFF;
+                bridgeOut.write(buf.buffer).then(() => {
+                    writing = false;
+                    if (pendingMsg) flushWrite();
+                }).catch(() => {
+                    writing = false;
+                    bridgeOut = null;
+                });
+            } catch (_) {
+                writing = false;
+                bridgeOut = null;
+            }
+        }
+
+        function sendLine(msg) {
+            if (!bridgeOut) {
+                ensureBridge();
+                return;
+            }
+            pendingMsg = msg;
+            flushWrite();
         }
 
         const isDeadFn = new NativeFunction(base.add(0x4391644), "int", ["pointer"]);
