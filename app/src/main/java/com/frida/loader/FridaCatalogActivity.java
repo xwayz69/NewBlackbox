@@ -954,6 +954,27 @@ public class FridaCatalogActivity extends Activity {
             }
         });
         gmsCard.addView(gmsInstallBtn);
+
+        Button gmsOrigBtn = settingsActionBtn("Install Google GMS Asli (Dari HP)", "#0F766E");
+        LinearLayout.LayoutParams oglp = new LinearLayout.LayoutParams(-1, dp(42));
+        oglp.topMargin = dp(8);
+        gmsOrigBtn.setLayoutParams(oglp);
+        gmsOrigBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                showProgress("Menyiapkan Google GMS Asli", "Menyalin Google Play Services asli dari HP ke VM...", -1, "Mungkin butuh beberapa detik...");
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        final boolean ok = installOriginalGoogleGmsSync();
+                        hideProgress();
+                        showToast(ok ? "Google GMS Asli aktif di VM!" : "Gagal memasang Google GMS Asli (cek apakah Play Services terpasang di HP)", Toast.LENGTH_LONG);
+                        mainHandler.post(new Runnable() {
+                            @Override public void run() { showSettings(); }
+                        });
+                    }
+                }).start();
+            }
+        });
+        gmsCard.addView(gmsOrigBtn);
         if (gmsOk) {
             Button gmsRemoveBtn = settingsActionBtn("Hapus GMS dari VM (Jika Game FC)", "#EF4444");
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, dp(42));
@@ -1134,28 +1155,45 @@ public class FridaCatalogActivity extends Activity {
         gmsBtn.setBackground(cardBg(Color.parseColor(gmsReady ? "#0F766E" : "#1D4ED8"), 0, 8));
         gmsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                gmsBtn.setEnabled(false);
-                gmsBtn.setText("GMS...");
-                showProgress("Menyiapkan Google Services", "Memeriksa komponen microG...", -1, "");
-                new Thread(new Runnable() {
-                    @Override public void run() {
-                        final boolean ok = ensureMicroGInstalledSync();
-                        hideProgress();
-                        mainHandler.post(new Runnable() {
-                            @Override public void run() {
-                                gmsBtn.setEnabled(true);
-                                if (ok) {
-                                    gmsBtn.setText("GMS ✓");
-                                    gmsBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 8));
-                                    showToast("microG (Google Services) aktif di VM!", Toast.LENGTH_LONG);
-                                } else {
-                                    gmsBtn.setText("GMS");
-                                    showToast("Gagal install microG, tahan tombol GMS untuk GMS Manager", Toast.LENGTH_LONG);
-                                }
+                new AlertDialog.Builder(FridaCatalogActivity.this)
+                        .setTitle("Pilih Google Services (GMS)")
+                        .setItems(new CharSequence[] {
+                                "Google GMS Asli (Dari HP - Rekomendasi untuk game online)",
+                                "microG (Ringan)"
+                        }, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface dialog, int which) {
+                                final boolean useOriginal = (which == 0);
+                                gmsBtn.setEnabled(false);
+                                gmsBtn.setText("GMS...");
+                                showProgress("Menyiapkan Google Services",
+                                        useOriginal ? "Menyalin Google GMS Asli dari HP..." : "Memeriksa komponen microG...",
+                                        -1, "");
+                                new Thread(new Runnable() {
+                                    @Override public void run() {
+                                        final boolean ok = useOriginal
+                                                ? installOriginalGoogleGmsSync()
+                                                : ensureMicroGInstalledSync();
+                                        hideProgress();
+                                        mainHandler.post(new Runnable() {
+                                            @Override public void run() {
+                                                gmsBtn.setEnabled(true);
+                                                if (ok) {
+                                                    gmsBtn.setText("GMS ✓");
+                                                    gmsBtn.setBackground(cardBg(Color.parseColor("#0F766E"), 0, 8));
+                                                    showToast(useOriginal
+                                                            ? "Google GMS Asli aktif di VM!"
+                                                            : "microG (Google Services) aktif di VM!", Toast.LENGTH_LONG);
+                                                } else {
+                                                    gmsBtn.setText("GMS");
+                                                    showToast("Gagal install GMS, tahan tombol GMS untuk GMS Manager", Toast.LENGTH_LONG);
+                                                }
+                                            }
+                                        });
+                                    }
+                                }).start();
                             }
-                        });
-                    }
-                }).start();
+                        })
+                        .show();
             }
         });
         gmsBtn.setOnLongClickListener(new View.OnLongClickListener() {
@@ -1429,6 +1467,23 @@ public class FridaCatalogActivity extends Activity {
             return false;
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private boolean installOriginalGoogleGmsSync() {
+        try {
+            if (!isPkgInstalledOnHost("com.google.android.gms")) {
+                return false;
+            }
+            try { BlackBoxCore.get().uninstallGms(0); } catch (Throwable ignored) {}
+            InstallResult res = BlackBoxCore.get().installGms(0);
+            boolean ok = (res != null && res.success) || isPkgInstalledInVm("com.google.android.gms");
+            if (ok) {
+                setMicrogVerified(true);
+            }
+            return ok;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
