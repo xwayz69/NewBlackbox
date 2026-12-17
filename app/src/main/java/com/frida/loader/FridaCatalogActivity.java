@@ -1411,9 +1411,28 @@ public class FridaCatalogActivity extends Activity {
         super.onBackPressed();
     }
 
+    private boolean isOriginalGmsEnabled(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        boolean defVal = "com.hayagames.luvplace".equals(pkg);
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean("use_orig_gms_" + pkg, defVal);
+    }
+
+    private void setOriginalGmsEnabled(String pkg, boolean enabled) {
+        if (pkg == null || pkg.isEmpty()) return;
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean("use_orig_gms_" + pkg, enabled).apply();
+    }
+
+    private int getVmUserId(String pkg) {
+        return isOriginalGmsEnabled(pkg) ? 1 : 0;
+    }
+
     private boolean isPkgInstalledInVm(String pkg) {
+        return isPkgInstalledInVm(pkg, 0);
+    }
+
+    private boolean isPkgInstalledInVm(String pkg, int userId) {
         try {
-            return BlackBoxCore.get().isInstalled(pkg, 0);
+            return BlackBoxCore.get().isInstalled(pkg, userId);
         } catch (Throwable t) {
             return false;
         }
@@ -1421,13 +1440,14 @@ public class FridaCatalogActivity extends Activity {
 
     private boolean isGameAddedToVm(String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
-        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean("vm_added_" + pkg, false)
-                && isPkgInstalledInVm(pkg);
+        int uid = getVmUserId(pkg);
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean("vm_added_" + pkg + "_u" + uid, false)
+                && isPkgInstalledInVm(pkg, uid);
     }
 
-    private void markGameAddedToVm(String pkg) {
+    private void markGameAddedToVm(String pkg, int userId) {
         if (pkg == null || pkg.isEmpty()) return;
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean("vm_added_" + pkg, true).apply();
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean("vm_added_" + pkg + "_u" + userId, true).apply();
     }
 
     private boolean isPkgInstalledOnHost(String pkg) {
@@ -1594,19 +1614,21 @@ public class FridaCatalogActivity extends Activity {
             showToast("Package game tidak ditemukan di script", Toast.LENGTH_SHORT);
             return;
         }
-        final boolean gameReady = isPkgInstalledInVm(pkg);
+        final int vmUserId = getVmUserId(pkg);
+        final boolean gameReady = isPkgInstalledInVm(pkg, vmUserId);
         if (gameReady) {
             SharedPreferences vmPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             String prevPkg = vmPrefs.getString("last_launched_pkg", "");
-            if (!prevPkg.isEmpty() && !prevPkg.equals(pkg)) {
+            int prevUid = vmPrefs.getInt("last_launched_uid", 0);
+            if (!prevPkg.isEmpty() && (!prevPkg.equals(pkg) || prevUid != vmUserId)) {
                 try {
-                    BlackBoxCore.get().stopPackage(prevPkg, 0);
+                    BlackBoxCore.get().stopPackage(prevPkg, prevUid);
                 } catch (Throwable ignored) {}
             }
-            vmPrefs.edit().putString("last_launched_pkg", pkg).apply();
+            vmPrefs.edit().putString("last_launched_pkg", pkg).putInt("last_launched_uid", vmUserId).apply();
             if (withMod) ensureOverlayStarted();
             else stopOverlayService();
-            BlackBoxCore.get().launchApk(pkg, 0);
+            BlackBoxCore.get().launchApk(pkg, vmUserId);
             return;
         }
         if (!isPkgInstalledOnHost(pkg)) {
@@ -1621,14 +1643,20 @@ public class FridaCatalogActivity extends Activity {
             public void run() {
                 InstallResult res = null;
                 String err = null;
-                boolean installed = isPkgInstalledInVm(pkg);
+                boolean installed = isPkgInstalledInVm(pkg, vmUserId);
                 if (!installed) {
                     try {
-                        res = BlackBoxCore.get().installPackageAsUser(pkg, 0);
+                        if (vmUserId == 1) {
+                            try { BlackBoxCore.get().createUser(1); } catch (Throwable ignored) {}
+                            if (!isPkgInstalledInVm("com.google.android.gms", 1)) {
+                                BlackBoxCore.get().installGms(1);
+                            }
+                        }
+                        res = BlackBoxCore.get().installPackageAsUser(pkg, vmUserId);
                         if (res != null && res.success) {
                             showProgress("Memverifikasi VM", "Memastikan " + pkg + " terdeteksi di VM...", -1, "Sinkronisasi paket VM...");
                             for (int i = 0; i < 12; i++) {
-                                if (isPkgInstalledInVm(pkg)) {
+                                if (isPkgInstalledInVm(pkg, vmUserId)) {
                                     installed = true;
                                     break;
                                 }
@@ -1652,7 +1680,7 @@ public class FridaCatalogActivity extends Activity {
                         if (finalOk) {
                             if (withMod) ensureOverlayStarted();
                             else stopOverlayService();
-                            BlackBoxCore.get().launchApk(pkg, 0);
+                            BlackBoxCore.get().launchApk(pkg, vmUserId);
                         } else {
                             String msg = finalErr != null ? finalErr : (finalRes != null ? finalRes.msg : "Unknown error");
                             showToast("Gagal auto-install VM: " + msg, Toast.LENGTH_LONG);
@@ -1866,7 +1894,7 @@ public class FridaCatalogActivity extends Activity {
                 long[] stats = new long[2];
                 collectSafStats(treeUri, rootDocId, stats);
                 long[] state = new long[] { 0L, stats[0], 0L, stats[1], 0L, 0L };
-                File dstData = new File(BEnvironment.getExternalUserDir(0), "Android/data/" + e.pkg);
+                File dstData = new File(BEnvironment.getExternalUserDir(getVmUserId(e.pkg)), "Android/data/" + e.pkg);
                 copySafTreeRecursive(treeUri, rootDocId, dstData, e.title, state);
                 showProgress("Instalasi Selesai", e.title + " siap!", 100,
                         String.format(Locale.US, "Berhasil menyalin %.1f MB (%d file)",
@@ -1876,7 +1904,7 @@ public class FridaCatalogActivity extends Activity {
                 final long copied = state[2];
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
-                        markGameAddedToVm(e.pkg);
+                        markGameAddedToVm(e.pkg, getVmUserId(e.pkg));
                         showToast("Berhasil menyalin " + copied + " file ke VM!", Toast.LENGTH_LONG);
                         showDetail(e);
                     }
@@ -1914,25 +1942,35 @@ public class FridaCatalogActivity extends Activity {
             return;
         }
 
+        final int vmUserId = getVmUserId(e.pkg);
         showProgress("Instalasi Game ke VM",
                 "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
-                2, "Memeriksa status game di ruang virtual...");
+                2, "Memeriksa status game di ruang virtual (User " + vmUserId + ")...");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 String err = null;
-                boolean vmOk = isPkgInstalledInVm(e.pkg);
+                boolean vmOk = isPkgInstalledInVm(e.pkg, vmUserId);
                 try {
+                    if (vmUserId == 1) {
+                        try { BlackBoxCore.get().createUser(1); } catch (Throwable ignored) {}
+                        if (!isPkgInstalledInVm("com.google.android.gms", 1)) {
+                            showProgress("Menyiapkan GMS Asli (User 1)",
+                                    "Menyalin Google Play Services asli dari HP ke ruang terpisah...",
+                                    4, "Tidak mengganggu game microG di User 0...");
+                            BlackBoxCore.get().installGms(1);
+                        }
+                    }
                     if (!vmOk) {
                         showProgress("Instalasi Game ke VM",
                                 "Offline — tidak memakai kuota/data, hanya menyalin dari file original yang sudah terdownload.",
                                 5, "Menyalin APK " + e.title + " dari HP ke ruang virtual...");
-                        InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
+                        InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, vmUserId);
                         if (res == null || !res.success) {
                             err = res != null && res.msg != null ? res.msg : "Gagal install APK ke VM";
                         } else {
                             for (int i = 0; i < 12; i++) {
-                                if (isPkgInstalledInVm(e.pkg)) {
+                                if (isPkgInstalledInVm(e.pkg, vmUserId)) {
                                     vmOk = true;
                                     break;
                                 }
@@ -1945,7 +1983,7 @@ public class FridaCatalogActivity extends Activity {
                     int copiedRoots = 0;
                     if (vmOk) {
                         File extRoot = Environment.getExternalStorageDirectory();
-                        File vmExtRoot = BEnvironment.getExternalUserDir(0);
+                        File vmExtRoot = BEnvironment.getExternalUserDir(vmUserId);
                         File srcData = new File(extRoot, "Android/data/" + e.pkg);
                         File dstData = new File(vmExtRoot, "Android/data/" + e.pkg);
                         File srcObb = new File(extRoot, "Android/obb/" + e.pkg);
@@ -1996,12 +2034,12 @@ public class FridaCatalogActivity extends Activity {
                                     return;
                                 }
                                 if (needSaf) {
-                                    markGameAddedToVm(e.pkg);
+                                    markGameAddedToVm(e.pkg, vmUserId);
                                     showDetail(e);
                                     promptSafDataCopy(e);
                                     return;
                                 }
-                                markGameAddedToVm(e.pkg);
+                                markGameAddedToVm(e.pkg, vmUserId);
                                 String msg = finalCopied > 0
                                         ? String.format(Locale.US, "Game & %d file data disalin ke VM%s!",
                                                 finalCopied, finalSkipped > 0 ? " (" + finalSkipped + " dilewati)" : "")
@@ -2057,14 +2095,15 @@ public class FridaCatalogActivity extends Activity {
                         }
                     }
                     if (!e.pkg.isEmpty() && isPkgInstalledOnHost(e.pkg)) {
-                        if (!isPkgInstalledInVm(e.pkg)) {
+                        int uid = getVmUserId(e.pkg);
+                        if (!isPkgInstalledInVm(e.pkg, uid)) {
                             showProgress("Auto-Install VM", "Memasukkan " + e.title + " ke VM...", -1, "Menyalin APK dari HP ke ruang virtual...");
                             try {
-                                InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, 0);
+                                InstallResult res = BlackBoxCore.get().installPackageAsUser(e.pkg, uid);
                                 if (res != null && res.success) {
                                     showProgress("Verifikasi VM", "Menunggu " + e.title + " terdeteksi di VM...", -1, "Refresh status VM...");
                                     for (int i = 0; i < 12; i++) {
-                                        if (isPkgInstalledInVm(e.pkg)) break;
+                                        if (isPkgInstalledInVm(e.pkg, uid)) break;
                                         try { Thread.sleep(250); } catch (InterruptedException ignored) {}
                                     }
                                 }
@@ -2186,6 +2225,25 @@ public class FridaCatalogActivity extends Activity {
         LinearLayout.LayoutParams aglp = new LinearLayout.LayoutParams(-1, dp(42));
         aglp.topMargin = dp(12);
         infoCard.addView(addGameBtn, aglp);
+
+        if (e.pkg != null && !e.pkg.isEmpty()) {
+            Switch gmsModeSw = new Switch(this);
+            boolean useOrigGms = isOriginalGmsEnabled(e.pkg);
+            gmsModeSw.setText(useOrigGms
+                    ? "GMS Support: Google GMS Asli (User 1)"
+                    : "GMS Support: microG Ringan (User 0)");
+            gmsModeSw.setTextColor(Color.parseColor(useOrigGms ? "#6EE7B7" : "#CBD5E1"));
+            gmsModeSw.setTextSize(12);
+            gmsModeSw.setChecked(useOrigGms);
+            gmsModeSw.setPadding(0, dp(10), 0, dp(2));
+            gmsModeSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    setOriginalGmsEnabled(e.pkg, isChecked);
+                    showDetail(e);
+                }
+            });
+            infoCard.addView(gmsModeSw);
+        }
 
         TextView offlineNote = new TextView(this);
         offlineNote.setText("Proses ini tidak menggunakan kuota/data internet, hanya menyalin dari file original yang sudah terdownload.");
