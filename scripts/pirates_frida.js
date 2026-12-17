@@ -1,0 +1,318 @@
+// Mutiny: Pirate Survival (com.heliogames.pirates) - Frida Script (ARM64)
+// Generated from /storage/emulated/0/Download/com.heliogames.pirates_dump.cs
+
+const CONFIG = {
+    GODMODE_PLAYER_ONLY: false,   // Player immortal (enemies remain killable)
+    DAMAGE_MULTIPLIER: 10.0,      // 1.0 = normal, 10.0 = 10x player damage
+    ALWAYS_CRITICAL: true,        // 100% critical hit for player
+    UNLIMITED_DURABILITY: true,   // Weapons & tools don't lose durability
+    TOOL_NEVER_BROKEN: true,      // TagTool.get_IsBroken -> false
+    FREE_ENERGY_BOOST: true,      // 0 Energy cost for GlobalMap boost
+    FAST_LOOT_MULTIPLIER: 15.0,   // 1.0 = normal, 15.0 = 15x quick-loot speed
+    ESP_OVERLAY: true             // Stream live WorldToScreen ESP & HUD to overlay
+};
+
+// CharacterModel.<IsPlayer>k__BackingField = 0x2A0
+const OFFSET_IS_PLAYER = 0x2A0;
+
+function isPlayerModel(ptr) {
+    try {
+        return !ptr.isNull() && ptr.add(OFFSET_IS_PLAYER).readU8() === 1;
+    } catch (_) {
+        return false;
+    }
+}
+
+function waitForIl2CppReady(cb) {
+    const timer = setInterval(() => {
+        try {
+            const m = Process.findModuleByName("libil2cpp.so");
+            if (!m) return;
+            const domainGetPtr = (typeof m.findExportByName === "function")
+                ? m.findExportByName("il2cpp_domain_get")
+                : Module.findExportByName("libil2cpp.so", "il2cpp_domain_get");
+            if (!domainGetPtr) return;
+            const domainGet = new NativeFunction(domainGetPtr, "pointer", []);
+            const dom = domainGet();
+            if (dom && !dom.isNull()) {
+                clearInterval(timer);
+                setTimeout(() => cb(m.base), 2500);
+            }
+        } catch (_) {}
+    }, 500);
+}
+
+waitForIl2CppReady((base) => {
+    console.log("[Pirates] libil2cpp.so base:", base);
+
+    // 1. Godmode (Player Only) - CharacterModel.get_IsImmortal
+    try {
+        const isImmortalAddr = base.add(0x4391A88);
+        const origIsImmortal = new NativeFunction(isImmortalAddr, "int", ["pointer"]);
+        Interceptor.replace(isImmortalAddr, new NativeCallback((self) => {
+            if (CONFIG.GODMODE_PLAYER_ONLY && isPlayerModel(self)) return 1;
+            return origIsImmortal(self);
+        }, "int", ["pointer"]));
+    } catch (e) {
+        console.log("[Pirates WARN] Godmode:", e.message);
+    }
+
+    // 2. Player Damage Multiplier - BattleSystemFormulas.CalculateAttackerDamage
+    try {
+        const calcDmgAddr = base.add(0x43E7164);
+        const origCalcDmg = new NativeFunction(calcDmgAddr, "float", ["pointer", "pointer", "pointer"]);
+        Interceptor.replace(calcDmgAddr, new NativeCallback((character, weaponDesc, weaponStack) => {
+            let d = origCalcDmg(character, weaponDesc, weaponStack);
+            if (CONFIG.DAMAGE_MULTIPLIER > 1.0 && isPlayerModel(character)) {
+                d *= CONFIG.DAMAGE_MULTIPLIER;
+            }
+            return d;
+        }, "float", ["pointer", "pointer", "pointer"]));
+    } catch (e) {
+        console.log("[Pirates WARN] Damage:", e.message);
+    }
+
+    // 3. Always Critical (Player Only) - BattleSystemFormulas.ApplyAttackerCriticalHitToDamage
+    try {
+        Interceptor.attach(base.add(0x43E734C), {
+            onEnter(args) {
+                if (!CONFIG.ALWAYS_CRITICAL) return;
+                try {
+                    if (isPlayerModel(args[1]) && args[6] && !args[6].isNull()) {
+                        args[6].writeU8(1);
+                    }
+                } catch (_) {}
+            }
+        });
+    } catch (e) {
+        console.log("[Pirates WARN] Critical:", e.message);
+    }
+
+    // 4. Unlimited Durability - DurabilityInventoryStack.ChangeDurability
+    try {
+        const changeDurAddr = base.add(0x4332DC8);
+        const origChangeDur = new NativeFunction(changeDurAddr, "int", ["pointer", "int"]);
+        Interceptor.replace(changeDurAddr, new NativeCallback((self, diff) => {
+            if (CONFIG.UNLIMITED_DURABILITY && diff < 0) diff = 0;
+            return origChangeDur(self, diff);
+        }, "int", ["pointer", "int"]));
+    } catch (e) {
+        console.log("[Pirates WARN] Durability:", e.message);
+    }
+
+    // 5. Tool Never Broken - TagTool.get_IsBroken
+    try {
+        Interceptor.attach(base.add(0x41C9104), {
+            onLeave(retval) {
+                if (CONFIG.TOOL_NEVER_BROKEN) retval.replace(0);
+            }
+        });
+    } catch (e) {
+        console.log("[Pirates WARN] IsBroken:", e.message);
+    }
+
+    // 6. Free Energy Boost - GlobalMapMovement.get_BoostEnergyPrice
+    try {
+        Interceptor.attach(base.add(0x43543E4), {
+            onLeave(retval) {
+                if (CONFIG.FREE_ENERGY_BOOST) retval.replace(0);
+            }
+        });
+    } catch (e) {
+        console.log("[Pirates WARN] Energy:", e.message);
+    }
+
+    // 7. Fast Quick-Loot - QuickLootAction.Update(double dt)
+    try {
+        const quickLootAddr = base.add(0x4232C80);
+        const origQuickLoot = new NativeFunction(quickLootAddr, "void", ["pointer", "double"]);
+        Interceptor.replace(quickLootAddr, new NativeCallback((self, dt) => {
+            if (CONFIG.FAST_LOOT_MULTIPLIER > 1.0) dt *= CONFIG.FAST_LOOT_MULTIPLIER;
+            origQuickLoot(self, dt);
+        }, "void", ["pointer", "double"]));
+    } catch (e) {
+        console.log("[Pirates WARN] QuickLoot:", e.message);
+    }
+
+    // 8. Live ESP (Units + Loot Boxes) + Bridge (127.0.0.1:27055)
+    try {
+        const getMainCam = new NativeFunction(base.add(0x8631614), "pointer", []);
+        const w2sInjected = new NativeFunction(base.add(0x86307F4), "void", ["pointer", "pointer", "int", "pointer"]);
+        const getCamW = new NativeFunction(base.add(0x862F29C), "int", ["pointer"]);
+        const getCamH = new NativeFunction(base.add(0x862F350), "int", ["pointer"]);
+        const getTransform = new NativeFunction(base.add(0x869D3D4), "pointer", ["pointer"]);
+        const getPosInjected = new NativeFunction(base.add(0x86B3E34), "void", ["pointer", "pointer"]);
+        const findObjectsOfType = new NativeFunction(base.add(0x86A9FB4), "pointer", ["pointer"]);
+
+        const il2cppMod = Process.getModuleByName("libil2cpp.so");
+        const il2cppDomainGet = new NativeFunction(il2cppMod.findExportByName("il2cpp_domain_get"), "pointer", []);
+        const il2cppThreadAttach = new NativeFunction(il2cppMod.findExportByName("il2cpp_thread_attach"), "pointer", ["pointer"]);
+        const il2cppDomainAsms = new NativeFunction(il2cppMod.findExportByName("il2cpp_domain_get_assemblies"), "pointer", ["pointer", "pointer"]);
+        const il2cppAsmImage = new NativeFunction(il2cppMod.findExportByName("il2cpp_assembly_get_image"), "pointer", ["pointer"]);
+        const il2cppImageName = new NativeFunction(il2cppMod.findExportByName("il2cpp_image_get_name"), "pointer", ["pointer"]);
+        const il2cppClassFromName = new NativeFunction(il2cppMod.findExportByName("il2cpp_class_from_name"), "pointer", ["pointer", "pointer", "pointer"]);
+        const il2cppClassGetType = new NativeFunction(il2cppMod.findExportByName("il2cpp_class_get_type"), "pointer", ["pointer"]);
+        const il2cppTypeGetObj = new NativeFunction(il2cppMod.findExportByName("il2cpp_type_get_object"), "pointer", ["pointer"]);
+
+        let csharpImg = null;
+        const typeCache = {};
+        function getSystemType(ns, cls) {
+            const k = ns + "." + cls;
+            if (typeCache[k]) return typeCache[k];
+            try {
+                const dom = il2cppDomainGet();
+                if (dom.isNull()) return null;
+                il2cppThreadAttach(dom);
+                if (!csharpImg) {
+                    const cntBuf = Memory.alloc(8);
+                    const asms = il2cppDomainAsms(dom, cntBuf);
+                    const cnt = cntBuf.readU32();
+                    for (let i = 0; i < cnt; i++) {
+                        const img = il2cppAsmImage(asms.add(i * 8).readPointer());
+                        const nm = il2cppImageName(img).readCString();
+                        if (nm && nm.indexOf("Assembly-CSharp.dll") !== -1) {
+                            csharpImg = img;
+                            break;
+                        }
+                    }
+                }
+                if (!csharpImg) return null;
+                const klass = il2cppClassFromName(csharpImg, Memory.allocUtf8String(ns), Memory.allocUtf8String(cls));
+                if (klass.isNull()) return null;
+                const tObj = il2cppTypeGetObj(il2cppClassGetType(klass));
+                if (!tObj.isNull()) {
+                    typeCache[k] = tObj;
+                    return tObj;
+                }
+            } catch (_) {}
+            return null;
+        }
+
+        let bridgeOut = null;
+        let connecting = false;
+        function ensureBridge() {
+            if (bridgeOut || connecting) return;
+            connecting = true;
+            Socket.connect({ family: "ipv4", host: "127.0.0.1", port: 27055 }).then((conn) => {
+                bridgeOut = conn.output;
+                connecting = false;
+                const inp = conn.input;
+                let rxBuf = "";
+                function readNext() {
+                    inp.read(4096).then((ab) => {
+                        if (ab.byteLength === 0) return;
+                        const u8 = new Uint8Array(ab);
+                        for (let i = 0; i < u8.length; i++) rxBuf += String.fromCharCode(u8[i]);
+                        let nl;
+                        while ((nl = rxBuf.indexOf("\n")) !== -1) {
+                            const line = rxBuf.substring(0, nl).trim();
+                            rxBuf = rxBuf.substring(nl + 1);
+                            if (line.indexOf("CMD:SET:") === 0) {
+                                const kv = line.substring(8);
+                                const eq = kv.indexOf("=");
+                                if (eq > 0) {
+                                    const key = kv.substring(0, eq).trim();
+                                    const val = kv.substring(eq + 1).trim();
+                                    if (val === "true" || val === "false") CONFIG[key] = (val === "true");
+                                    else { const num = parseFloat(val); if (!isNaN(num)) CONFIG[key] = num; }
+                                }
+                            }
+                        }
+                        readNext();
+                    }).catch(() => {});
+                }
+                readNext();
+            }).catch(() => { connecting = false; });
+        }
+
+        function sendLine(msg) {
+            ensureBridge();
+            if (!bridgeOut) return;
+            try {
+                const bytes = [];
+                for (let i = 0; i < msg.length; i++) bytes.push(msg.charCodeAt(i) & 0xFF);
+                bridgeOut.write(bytes).catch(() => { bridgeOut = null; });
+            } catch (_) { bridgeOut = null; }
+        }
+
+        const vPos = Memory.alloc(16);
+        const vHead = Memory.alloc(16);
+        const vSpFoot = Memory.alloc(16);
+        const vSpHead = Memory.alloc(16);
+        let lastTick = 0;
+        let inTick = false;
+
+        Interceptor.attach(base.add(0x4770BD0), { // CharacterMovement.OnUpdate
+            onEnter() {
+                if (!CONFIG.ESP_OVERLAY || inTick) return;
+                const now = Date.now();
+                if (now - lastTick < 33) return;
+                lastTick = now;
+                inTick = true;
+                try {
+                    const cam = getMainCam();
+                    if (!cam.isNull()) {
+                        const cw = getCamW(cam);
+                        const ch = getCamH(cam);
+                        if (cw > 0 && ch > 0) {
+                            const camTr = getTransform(cam);
+                            let cx = 0, cy = 0, cz = 0;
+                            if (!camTr.isNull()) {
+                                getPosInjected(camTr, vPos);
+                                cx = vPos.readFloat(); cy = vPos.add(4).readFloat(); cz = vPos.add(8).readFloat();
+                            }
+                            const esp = [];
+                            const tChar = getSystemType("Core.Game.Battle.Character", "CharacterAnimatorController");
+                            const tLoot = getSystemType("Core.Game.Battle.Gui.MainUI.Buttons.UseBehaviors", "UseLootObjectBehavior");
+
+                            function scanType(tObj, hWorld, label, color) {
+                                if (!tObj) return 0;
+                                let cnt = 0;
+                                const arr = findObjectsOfType(tObj);
+                                if (arr.isNull()) return 0;
+                                const len = Math.min(48, arr.add(0x18).readU32());
+                                for (let i = 0; i < len; i++) {
+                                    const obj = arr.add(0x20 + i * 8).readPointer();
+                                    if (obj.isNull()) continue;
+                                    const tr = getTransform(obj);
+                                    if (tr.isNull()) continue;
+                                    getPosInjected(tr, vPos);
+                                    const px = vPos.readFloat(), py = vPos.add(4).readFloat(), pz = vPos.add(8).readFloat();
+                                    const dist = Math.round(Math.hypot(px - cx, py - cy, pz - cz));
+                                    if (dist > 300) continue;
+                                    vHead.writeFloat(px); vHead.add(4).writeFloat(py + hWorld); vHead.add(8).writeFloat(pz);
+                                    w2sInjected(cam, vPos, 2, vSpFoot);
+                                    w2sInjected(cam, vHead, 2, vSpHead);
+                                    if (vSpFoot.add(8).readFloat() <= 0.1 || vSpHead.add(8).readFloat() <= 0.1) continue;
+                                    const nyF = 1.0 - (vSpFoot.add(4).readFloat() / ch);
+                                    const nyH = 1.0 - (vSpHead.add(4).readFloat() / ch);
+                                    const nh = Math.max(0.015, Math.abs(nyF - nyH));
+                                    esp.push({
+                                        norm: true,
+                                        x: vSpFoot.readFloat() / cw,
+                                        y: (nyH + nyF) * 0.5,
+                                        w: nh * 0.55,
+                                        h: nh,
+                                        label: label + " [" + dist + "m]",
+                                        color: color
+                                    });
+                                    cnt++;
+                                }
+                                return cnt;
+                            }
+
+                            const uCnt = scanType(tChar, 1.75, "Unit", "#EF4444");
+                            const lCnt = scanType(tLoot, 1.0, "Loot", "#38BDF8");
+                            sendLine("HUD:Pirates | Units:" + uCnt + " Loot:" + lCnt + "\nESP:" + JSON.stringify(esp) + "\n");
+                        }
+                    }
+                } catch (_) {}
+                inTick = false;
+            }
+        });
+    } catch (e) {
+        console.log("[Pirates WARN] ESP:", e.message);
+    }
+
+    console.log("[Pirates] Mod loaded!");
+});
