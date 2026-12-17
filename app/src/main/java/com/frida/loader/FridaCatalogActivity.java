@@ -408,22 +408,39 @@ public class FridaCatalogActivity extends Activity {
         ), settingsCardLp());
 
         body.addView(setupItemCard(
-                "4. Google Services (microG)",
-                "Agar game yang membutuhkan Google Play berjalan normal di VM.",
+                "4. Google Services (GMS)",
+                "Pilih Google GMS Asli (dari HP) atau microG agar game online & Google Play berjalan.",
                 gmsOk,
                 new Runnable() {
                     @Override public void run() {
-                        showProgress("Menyiapkan microG (GMS)", "Memeriksa komponen microG...", -1, "");
-                        new Thread(new Runnable() {
-                            @Override public void run() {
-                                final boolean ok = ensureMicroGInstalledSync();
-                                hideProgress();
-                                showToast(ok ? "microG aktif di VM!" : "Gagal memasang microG", Toast.LENGTH_LONG);
-                                mainHandler.post(new Runnable() {
-                                    @Override public void run() { showSetupWizard(); }
-                                });
-                            }
-                        }).start();
+                        new AlertDialog.Builder(FridaCatalogActivity.this)
+                                .setTitle("Pilih Google Services (GMS)")
+                                .setItems(new CharSequence[] {
+                                        "Google GMS Asli (Dari HP - Rekomendasi)",
+                                        "microG (Ringan)"
+                                }, new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface dialog, int which) {
+                                        final boolean useOriginal = (which == 0);
+                                        showProgress("Menyiapkan Google Services",
+                                                useOriginal ? "Menyalin Google GMS Asli dari HP..." : "Memeriksa komponen microG...",
+                                                -1, "");
+                                        new Thread(new Runnable() {
+                                            @Override public void run() {
+                                                final boolean ok = useOriginal
+                                                        ? installOriginalGoogleGmsSync()
+                                                        : ensureMicroGInstalledSync();
+                                                hideProgress();
+                                                showToast(ok
+                                                        ? (useOriginal ? "Google GMS Asli aktif di VM!" : "microG aktif di VM!")
+                                                        : "Gagal memasang GMS", Toast.LENGTH_LONG);
+                                                mainHandler.post(new Runnable() {
+                                                    @Override public void run() { showSetupWizard(); }
+                                                });
+                                            }
+                                        }).start();
+                                    }
+                                })
+                                .show();
                     }
                 }
         ), settingsCardLp());
