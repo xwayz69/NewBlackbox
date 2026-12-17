@@ -64,14 +64,15 @@ void UpdateEspSettingsFromRules(const std::vector<CfgRule>& rules) {
     float smoothVal = 1.0f;
 
     for (const auto& r : rules) {
-        if (r.type == "esp_lastisle" || r.type == "esp_onestate" || r.type == "esp_ffmax") {
-            espFlag = r.enabled;
-        } else if (r.type == "esp_teammate") {
+        if (r.type == "esp_teammate") {
             mateFlag = r.enabled;
-        } else if (r.type == "aim_skip_knocked") {
-            skipKnockFlag = r.enabled;
         } else if (r.type == "esp_fov") {
             fovVal = r.enabled ? (float)r.value : 0.0f;
+        } else if (r.type.rfind("esp_", 0) == 0) {
+            espFlag = r.enabled;
+        } else if (r.type == "aim_skip_knocked") {
+            skipKnockFlag = r.enabled;
+        } else if (r.type == "aim_assist") {
         } else if (r.type == "aim_assist") {
             aimFlag = r.enabled;
         } else if (r.type == "aim_smooth") {

@@ -98,6 +98,20 @@
         "Always Perfect & Pure Perfect",
         "Royal Perfect (Toggle)"
       ]
+    },
+    {
+      "id": "pirates",
+      "title": "Mutiny: Pirate Survival",
+      "package": "com.heliogames.pirates",
+      "version": "Latest",
+      "file": "pirates_kitty.json",
+      "url": "https://raw.githubusercontent.com/xwayz69/NewBlackbox/main/scripts/pirates_kitty.json",
+      "features": [
+        "KittyMemory + And64InlineHook (No Frida)",
+        "ESP Units & Loot Boxes (WorldToScreen)",
+        "Godmode, Damage Multiplier & Always Critical",
+        "Unlimited Durability, Free Energy & Fast Loot"
+      ]
     }
   ]
 }

@@ -1,0 +1,67 @@
+{
+  "lib": "libil2cpp.so",
+  "patches": [
+    {
+      "id": "esp_overlay",
+      "label": "ESP Units & Loot Boxes",
+      "type": "esp_pirates",
+      "offset": "0x8631614",
+      "enabled": true
+    },
+    {
+      "id": "godmode_player",
+      "label": "Godmode (Player Only)",
+      "type": "pirates_godmode",
+      "offset": "0x4391A88",
+      "enabled": false
+    },
+    {
+      "id": "damage_multiplier",
+      "label": "Player Damage Multiplier",
+      "type": "pirates_damage",
+      "offset": "0x43E7164",
+      "value": 10.0,
+      "slider": true,
+      "enabled": false
+    },
+    {
+      "id": "always_critical",
+      "label": "Always Critical (Player)",
+      "type": "pirates_crit",
+      "offset": "0x43E734C",
+      "enabled": true
+    },
+    {
+      "id": "unli_durability",
+      "label": "Unlimited Weapon & Tool Durability",
+      "type": "pirates_unli_durability",
+      "offset": "0x4332DC8",
+      "enabled": true
+    },
+    {
+      "id": "tool_never_broken",
+      "label": "Tool Never Broken",
+      "type": "hook_ret_bool",
+      "offset": "0x41C9104",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "free_energy_boost",
+      "label": "Free Energy Boost (Global Map)",
+      "type": "hook_ret_int",
+      "offset": "0x43543E4",
+      "value": 0,
+      "enabled": true
+    },
+    {
+      "id": "fast_loot_mult",
+      "label": "Fast Quick-Loot Multiplier",
+      "type": "pirates_fast_loot",
+      "offset": "0x4232C80",
+      "value": 15.0,
+      "slider": true,
+      "enabled": true
+    }
+  ]
+}

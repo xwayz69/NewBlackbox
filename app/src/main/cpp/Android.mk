@@ -45,6 +45,7 @@ $(eval $(call BUILD_GAME_MOD,mod_lastisle,games/lastisle/lastisle_mod.cpp))
 $(eval $(call BUILD_GAME_MOD,mod_westland,games/westland/westland_mod.cpp))
 $(eval $(call BUILD_GAME_MOD,mod_tenants,games/tenants/tenants_mod.cpp))
 $(eval $(call BUILD_GAME_MOD,mod_luvplace,games/luvplace/luvplace_mod.cpp))
+$(eval $(call BUILD_GAME_MOD,mod_pirates,games/pirates/pirates_mod.cpp))
 
 # Generic fallback native module
 $(eval $(call BUILD_GAME_MOD,native_mod,games/generic/generic_mod.cpp))
