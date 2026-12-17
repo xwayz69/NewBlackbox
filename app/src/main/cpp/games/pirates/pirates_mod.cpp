@@ -6,9 +6,11 @@
 #include "../../core/memory.h"
 #include "../../core/mod_runtime.h"
 
+#include <elf.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 
 #include <atomic>
@@ -17,15 +19,22 @@
 
 namespace {
 
-constexpr uintptr_t OFF_CHAR_MOVEMENT_UPDATE = 0x4770BD0;
-constexpr uintptr_t OFF_GET_MAIN_CAM         = 0x8631614;
-constexpr uintptr_t OFF_W2S                  = 0x86307F4;
-constexpr uintptr_t OFF_GET_CAM_W            = 0x862F29C;
-constexpr uintptr_t OFF_GET_CAM_H            = 0x862F350;
-constexpr uintptr_t OFF_GET_TRANSFORM        = 0x869D3D4;
-constexpr uintptr_t OFF_GET_POSITION         = 0x86B3E34;
-constexpr uintptr_t OFF_FIND_OBJECTS         = 0x86A9FB4;
+constexpr uintptr_t OFF_BATTLE_UPDATE     = 0x467185C;
+constexpr uintptr_t OFF_GET_MAIN_CAM      = 0x8631614;
+constexpr uintptr_t OFF_W2S_VAL           = 0x8630B68;
+constexpr uintptr_t OFF_GET_CAM_W         = 0x862F29C;
+constexpr uintptr_t OFF_GET_CAM_H         = 0x862F350;
+constexpr uintptr_t OFF_GET_TRANSFORM     = 0x869D3D4;
+constexpr uintptr_t OFF_GET_POSITION_VAL  = 0x86B3DA4;
+constexpr uintptr_t OFF_FIND_OBJECTS      = 0x86A9FB4;
 
+constexpr uintptr_t OFF_IS_IMMORTAL       = 0x4391A88;
+constexpr uintptr_t OFF_CALC_ATK_DMG      = 0x43E7164;
+constexpr uintptr_t OFF_APPLY_CRIT        = 0x43E734C;
+constexpr uintptr_t OFF_CHANGE_DUR        = 0x4332DC8;
+constexpr uintptr_t OFF_QUICK_LOOT_UPDATE = 0x4232C80;
+
+std::atomic<uintptr_t> g_RealBase{0};
 std::atomic<bool> g_PirateGodmode{false};
 std::atomic<bool> g_PirateDamageEn{false};
 std::atomic<float> g_PirateDamageMult{10.0f};
@@ -33,7 +42,7 @@ std::atomic<bool> g_PirateCritEn{false};
 std::atomic<bool> g_PirateUnliDurEn{false};
 std::atomic<bool> g_PirateFastLootEn{false};
 std::atomic<float> g_PirateFastLootMult{15.0f};
-std::atomic<bool> g_EspHooked{false};
+std::atomic<bool> g_AllHooksInstalled{false};
 
 inline bool IsPiratesPlayerModel(void* ptr) {
     uintptr_t v = (uintptr_t)ptr;
@@ -65,7 +74,7 @@ ApplyCritFn g_OrigApplyCrit = nullptr;
 float HookApplyCrit(float damage, void* character, void* weaponDesc, void* weaponStack,
                     void* target, void* references, uint8_t* isCritical) {
     if (g_PirateCritEn.load(std::memory_order_relaxed) && IsPiratesPlayerModel(character)) {
-        if (core::IsValidPtr(isCritical) || ((uintptr_t)isCritical > 0x10000ULL && (uintptr_t)isCritical < 0x0000FFFFFFFFFFFFULL)) {
+        if ((uintptr_t)isCritical > 0x10000ULL && (uintptr_t)isCritical < 0x0000FFFFFFFFFFFFULL) {
             *isCritical = 1;
         }
     }
@@ -93,8 +102,8 @@ void HookQuickLootUpdate(void* self, double dt) {
     if (g_OrigQuickLootUpdate) g_OrigQuickLootUpdate(self, dt);
 }
 
-void PiratesEspTick(uintptr_t base, void* il2cppHandle) {
-    if (!base) return;
+void PiratesEspTick(uintptr_t realBase, void* il2cppHandle) {
+    if (!realBase) return;
     static void* typeCharAnim = nullptr;
     static void* typeLootObj  = nullptr;
     static long long lastTryMs = 0;
@@ -106,28 +115,28 @@ void PiratesEspTick(uintptr_t base, void* il2cppHandle) {
         if (nowMs - lastTryMs >= 1000) {
             lastTryMs = nowMs;
             if (!typeCharAnim) {
-                typeCharAnim = core::FindCSharpSystemTypeNs(base, il2cppHandle, "Core.Game.Battle.Character", "CharacterAnimatorController");
+                typeCharAnim = core::FindCSharpSystemTypeNs(realBase, il2cppHandle, "Core.Game.Battle.Character", "CharacterAnimatorController");
             }
             if (!typeLootObj) {
-                typeLootObj = core::FindCSharpSystemTypeNs(base, il2cppHandle, "Core.Game.Battle.Gui.MainUI.Buttons.UseBehaviors", "UseLootObjectBehavior");
+                typeLootObj = core::FindCSharpSystemTypeNs(realBase, il2cppHandle, "Core.Game.Battle.Gui.MainUI.Buttons.UseBehaviors", "UseLootObjectBehavior");
             }
         }
     }
 
     typedef void* (*GetMainCamFn)();
-    typedef void (*W2SFn)(void*, const core::Vec3*, int, core::Vec3*);
+    typedef core::Vec3 (*W2SValFn)(void*, core::Vec3);
     typedef int (*GetIntCamFn)(void*);
     typedef void* (*GetTrFn)(void*);
-    typedef void (*GetPosFn)(void*, core::Vec3*);
+    typedef core::Vec3 (*GetPosValFn)(void*);
     typedef void* (*FindObjsFn)(void*);
 
-    auto getMainCam = (GetMainCamFn)(base + OFF_GET_MAIN_CAM);
-    auto w2s        = (W2SFn)(base + OFF_W2S);
-    auto getCamW    = (GetIntCamFn)(base + OFF_GET_CAM_W);
-    auto getCamH    = (GetIntCamFn)(base + OFF_GET_CAM_H);
-    auto getTr      = (GetTrFn)(base + OFF_GET_TRANSFORM);
-    auto getPos     = (GetPosFn)(base + OFF_GET_POSITION);
-    auto findObjs   = (FindObjsFn)(base + OFF_FIND_OBJECTS);
+    auto getMainCam = (GetMainCamFn)(realBase + OFF_GET_MAIN_CAM);
+    auto w2s        = (W2SValFn)(realBase + OFF_W2S_VAL);
+    auto getCamW    = (GetIntCamFn)(realBase + OFF_GET_CAM_W);
+    auto getCamH    = (GetIntCamFn)(realBase + OFF_GET_CAM_H);
+    auto getTr      = (GetTrFn)(realBase + OFF_GET_TRANSFORM);
+    auto getPos     = (GetPosValFn)(realBase + OFF_GET_POSITION_VAL);
+    auto findObjs   = (FindObjsFn)(realBase + OFF_FIND_OBJECTS);
 
     void* cam = getMainCam();
     if (!core::IsValidPtr(cam)) return;
@@ -137,17 +146,16 @@ void PiratesEspTick(uintptr_t base, void* il2cppHandle) {
 
     void* camTr = getTr(cam);
     core::Vec3 camPos{0, 0, 0};
-    if (core::IsValidPtr(camTr)) getPos(camTr, &camPos);
+    if (core::IsValidPtr(camTr)) camPos = getPos(camTr);
 
     std::string json = "[";
     bool first = true;
     int charCount = 0, lootCount = 0;
 
     auto appendBox = [&](const core::Vec3& pos, float heightWorld, const char* label, const char* color) {
-        core::Vec3 spFoot{}, spHead{};
         core::Vec3 headPos{pos.x, pos.y + heightWorld, pos.z};
-        w2s(cam, &pos, 2, &spFoot);
-        w2s(cam, &headPos, 2, &spHead);
+        core::Vec3 spFoot = w2s(cam, pos);
+        core::Vec3 spHead = w2s(cam, headPos);
         if (spFoot.z <= 0.1f || spHead.z <= 0.1f) return;
 
         float nx = spFoot.x / (float)cw;
@@ -181,8 +189,7 @@ void PiratesEspTick(uintptr_t base, void* il2cppHandle) {
                 if (!core::SafeRead((uintptr_t)arr + 0x20 + i * sizeof(void*), c) || !core::IsValidPtr(c)) continue;
                 void* tr = getTr(c);
                 if (!core::IsValidPtr(tr)) continue;
-                core::Vec3 pos{};
-                getPos(tr, &pos);
+                core::Vec3 pos = getPos(tr);
                 appendBox(pos, 1.75f, "Unit", "#EF4444");
                 charCount++;
             }
@@ -200,8 +207,7 @@ void PiratesEspTick(uintptr_t base, void* il2cppHandle) {
                 if (!core::SafeRead((uintptr_t)arr + 0x20 + i * sizeof(void*), l) || !core::IsValidPtr(l)) continue;
                 void* tr = getTr(l);
                 if (!core::IsValidPtr(tr)) continue;
-                core::Vec3 pos{};
-                getPos(tr, &pos);
+                core::Vec3 pos = getPos(tr);
                 appendBox(pos, 1.0f, "Loot", "#38BDF8");
                 lootCount++;
             }
@@ -218,13 +224,13 @@ void PiratesEspTick(uintptr_t base, void* il2cppHandle) {
     core::QueueBridgeLines(batch);
 }
 
-typedef void (*CharMoveUpdateFn)(void*, double);
-CharMoveUpdateFn g_OrigCharMoveUpdate = nullptr;
-void HookCharMoveUpdate(void* self, double dt) {
-    if (g_OrigCharMoveUpdate) g_OrigCharMoveUpdate(self, dt);
+typedef void (*BattleUpdateFn)(void*);
+BattleUpdateFn g_OrigBattleUpdate = nullptr;
+void HookBattleUpdate(void* self) {
+    if (g_OrigBattleUpdate) g_OrigBattleUpdate(self);
     const auto& esp = core::GetEspSettings();
-    uintptr_t base = core::GetIl2CppBase();
-    if (!esp.espEnabled.load(std::memory_order_relaxed) || !base) return;
+    uintptr_t realBase = g_RealBase.load(std::memory_order_relaxed);
+    if (!esp.espEnabled.load(std::memory_order_relaxed) || !realBase) return;
 
     static thread_local bool inTick = false;
     static long long lastTickMs = 0;
@@ -236,8 +242,42 @@ void HookCharMoveUpdate(void* self, double dt) {
 
     inTick = true;
     lastTickMs = nowMs;
-    PiratesEspTick(base, core::GetIl2CppHandle());
+    PiratesEspTick(realBase, core::GetIl2CppHandle());
     inTick = false;
+}
+
+void EnsurePiratesHooks(uintptr_t libBase, void* il2cppHandle) {
+    if (g_AllHooksInstalled.load(std::memory_order_relaxed)) return;
+
+    uintptr_t realBase = g_RealBase.load(std::memory_order_relaxed);
+    if (!realBase && libBase) {
+        uintptr_t symGetMainCam = core::ResolveIl2CppMethodBySym(libBase, il2cppHandle, "UnityEngine.Camera::get_main");
+        if (symGetMainCam) {
+            uintptr_t candidate = symGetMainCam - OFF_GET_MAIN_CAM;
+            uint8_t elfMagic[4] = {0};
+            if (core::SafeReadBytes((const void*)candidate, elfMagic, 4) && memcmp(elfMagic, ELFMAG, SELFMAG) == 0) {
+                realBase = candidate;
+            } else {
+                realBase = libBase;
+            }
+            g_RealBase.store(realBase, std::memory_order_relaxed);
+            char msg[160];
+            snprintf(msg, sizeof(msg), "HUD:Pirates | realBase=0x%lx (cam=0x%lx)",
+                     (unsigned long)realBase, (unsigned long)symGetMainCam);
+            core::BridgeSendLine(msg);
+        }
+    }
+    if (!realBase) return;
+
+    if (!g_AllHooksInstalled.exchange(true)) {
+        core::InstallInlineHook((void*)(realBase + OFF_BATTLE_UPDATE),     (void*)HookBattleUpdate,    (void**)&g_OrigBattleUpdate);
+        core::InstallInlineHook((void*)(realBase + OFF_IS_IMMORTAL),       (void*)HookIsImmortal,      (void**)&g_OrigIsImmortal);
+        core::InstallInlineHook((void*)(realBase + OFF_CALC_ATK_DMG),      (void*)HookCalcAtkDmg,      (void**)&g_OrigCalcAtkDmg);
+        core::InstallInlineHook((void*)(realBase + OFF_APPLY_CRIT),        (void*)HookApplyCrit,       (void**)&g_OrigApplyCrit);
+        core::InstallInlineHook((void*)(realBase + OFF_CHANGE_DUR),        (void*)HookChangeDur,       (void**)&g_OrigChangeDur);
+        core::InstallInlineHook((void*)(realBase + OFF_QUICK_LOOT_UPDATE), (void*)HookQuickLootUpdate, (void**)&g_OrigQuickLootUpdate);
+        LOGI("Pirates hooks installed @ realBase=0x%lx", (unsigned long)realBase);
+    }
 }
 
 class PiratesModule final : public core::GameModule {
@@ -246,64 +286,35 @@ public:
 
     bool OnRule(const core::CfgRule& r,
                 uintptr_t libBase,
-                uintptr_t libEnd,
-                uintptr_t targetAddr,
                 uintptr_t,
-                void*) override {
-        auto validTarget = [libBase, libEnd](uintptr_t addr) {
-            return addr != 0 && addr >= libBase && (!libEnd || addr < libEnd);
-        };
+                uintptr_t,
+                uintptr_t,
+                void* il2cppHandle) override {
+        EnsurePiratesHooks(libBase, il2cppHandle);
 
         if (r.type == "esp_pirates") {
-            if (!g_EspHooked.load(std::memory_order_relaxed)) {
-                uintptr_t hookAddr = libBase + OFF_CHAR_MOVEMENT_UPDATE;
-                if (validTarget(hookAddr) &&
-                    core::InstallInlineHook((void*)hookAddr, (void*)HookCharMoveUpdate, (void**)&g_OrigCharMoveUpdate)) {
-                    g_EspHooked.store(true, std::memory_order_relaxed);
-                }
-            }
             return true;
         }
         if (r.type == "pirates_godmode") {
-            static bool hooked = false;
             g_PirateGodmode.store(r.enabled, std::memory_order_relaxed);
-            if (!hooked && r.enabled && validTarget(targetAddr)) {
-                hooked = core::InstallInlineHook((void*)targetAddr, (void*)HookIsImmortal, (void**)&g_OrigIsImmortal);
-            }
             return true;
         }
         if (r.type == "pirates_damage") {
-            static bool hooked = false;
             g_PirateDamageEn.store(r.enabled, std::memory_order_relaxed);
             g_PirateDamageMult.store((float)r.value, std::memory_order_relaxed);
-            if (!hooked && r.enabled && validTarget(targetAddr)) {
-                hooked = core::InstallInlineHook((void*)targetAddr, (void*)HookCalcAtkDmg, (void**)&g_OrigCalcAtkDmg);
-            }
             return true;
         }
         if (r.type == "pirates_crit") {
-            static bool hooked = false;
             g_PirateCritEn.store(r.enabled, std::memory_order_relaxed);
-            if (!hooked && r.enabled && validTarget(targetAddr)) {
-                hooked = core::InstallInlineHook((void*)targetAddr, (void*)HookApplyCrit, (void**)&g_OrigApplyCrit);
-            }
             return true;
         }
         if (r.type == "pirates_unli_durability") {
-            static bool hooked = false;
             g_PirateUnliDurEn.store(r.enabled, std::memory_order_relaxed);
-            if (!hooked && r.enabled && validTarget(targetAddr)) {
-                hooked = core::InstallInlineHook((void*)targetAddr, (void*)HookChangeDur, (void**)&g_OrigChangeDur);
-            }
             return true;
         }
         if (r.type == "pirates_fast_loot") {
-            static bool hooked = false;
             g_PirateFastLootEn.store(r.enabled, std::memory_order_relaxed);
             g_PirateFastLootMult.store((float)r.value, std::memory_order_relaxed);
-            if (!hooked && r.enabled && validTarget(targetAddr)) {
-                hooked = core::InstallInlineHook((void*)targetAddr, (void*)HookQuickLootUpdate, (void**)&g_OrigQuickLootUpdate);
-            }
             return true;
         }
         return false;

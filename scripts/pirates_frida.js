@@ -14,6 +14,7 @@ const CONFIG = {
 
 // CharacterModel.<IsPlayer>k__BackingField = 0x2A0
 const OFFSET_IS_PLAYER = 0x2A0;
+const RVA_GET_MAIN_CAM = 0x8631614;
 
 function isPlayerModel(ptr) {
     try {
@@ -23,27 +24,65 @@ function isPlayerModel(ptr) {
     }
 }
 
+function resolveMethodBySym(il2cppMod, ns, cls, methodName) {
+    try {
+        const domainGet = new NativeFunction(il2cppMod.findExportByName("il2cpp_domain_get"), "pointer", []);
+        const threadAttach = new NativeFunction(il2cppMod.findExportByName("il2cpp_thread_attach"), "pointer", ["pointer"]);
+        const domainAsms = new NativeFunction(il2cppMod.findExportByName("il2cpp_domain_get_assemblies"), "pointer", ["pointer", "pointer"]);
+        const asmImg = new NativeFunction(il2cppMod.findExportByName("il2cpp_assembly_get_image"), "pointer", ["pointer"]);
+        const classFromName = new NativeFunction(il2cppMod.findExportByName("il2cpp_class_from_name"), "pointer", ["pointer", "pointer", "pointer"]);
+        const getMethods = new NativeFunction(il2cppMod.findExportByName("il2cpp_class_get_methods"), "pointer", ["pointer", "pointer"]);
+        const methodGetName = new NativeFunction(il2cppMod.findExportByName("il2cpp_method_get_name"), "pointer", ["pointer"]);
+
+        const dom = domainGet();
+        if (dom.isNull()) return null;
+        threadAttach(dom);
+
+        const cntBuf = Memory.alloc(8);
+        const asms = domainAsms(dom, cntBuf);
+        const cnt = cntBuf.readU32();
+        const iter = Memory.alloc(8);
+        for (let i = 0; i < cnt; i++) {
+            const img = asmImg(asms.add(i * 8).readPointer());
+            if (img.isNull()) continue;
+            const klass = classFromName(img, Memory.allocUtf8String(ns), Memory.allocUtf8String(cls));
+            if (klass.isNull()) continue;
+            iter.writePointer(ptr(0));
+            let m;
+            while (!(m = getMethods(klass, iter)).isNull()) {
+                const mn = methodGetName(m).readCString();
+                if (mn === methodName) {
+                    const fnPtr = m.readPointer();
+                    if (!fnPtr.isNull()) return fnPtr;
+                }
+            }
+        }
+    } catch (_) {}
+    return null;
+}
+
 function waitForIl2CppReady(cb) {
     const timer = setInterval(() => {
         try {
             const m = Process.findModuleByName("libil2cpp.so");
             if (!m) return;
-            const domainGetPtr = (typeof m.findExportByName === "function")
-                ? m.findExportByName("il2cpp_domain_get")
-                : Module.findExportByName("libil2cpp.so", "il2cpp_domain_get");
+            const domainGetPtr = m.findExportByName("il2cpp_domain_get");
             if (!domainGetPtr) return;
             const domainGet = new NativeFunction(domainGetPtr, "pointer", []);
             const dom = domainGet();
             if (dom && !dom.isNull()) {
+                const symCam = resolveMethodBySym(m, "UnityEngine", "Camera", "get_main");
+                if (!symCam) return;
                 clearInterval(timer);
-                setTimeout(() => cb(m.base), 2500);
+                const realBase = symCam.sub(RVA_GET_MAIN_CAM);
+                setTimeout(() => cb(realBase, m), 1500);
             }
         } catch (_) {}
     }, 500);
 }
 
-waitForIl2CppReady((base) => {
-    console.log("[Pirates] libil2cpp.so base:", base);
+waitForIl2CppReady((base, il2cppMod) => {
+    console.log("[Pirates] realBase:", base);
 
     // 1. Godmode (Player Only) - CharacterModel.get_IsImmortal
     try {
@@ -135,8 +174,9 @@ waitForIl2CppReady((base) => {
     }
 
     // 8. Live ESP (Units + Loot Boxes) + Bridge (127.0.0.1:27055)
+    // Unity 6 *_Injected takes m_CachedPtr (obj + 0x10) as IntPtr _unity_self!
     try {
-        const getMainCam = new NativeFunction(base.add(0x8631614), "pointer", []);
+        const getMainCam = new NativeFunction(base.add(RVA_GET_MAIN_CAM), "pointer", []);
         const w2sInjected = new NativeFunction(base.add(0x86307F4), "void", ["pointer", "pointer", "int", "pointer"]);
         const getCamW = new NativeFunction(base.add(0x862F29C), "int", ["pointer"]);
         const getCamH = new NativeFunction(base.add(0x862F350), "int", ["pointer"]);
@@ -144,7 +184,6 @@ waitForIl2CppReady((base) => {
         const getPosInjected = new NativeFunction(base.add(0x86B3E34), "void", ["pointer", "pointer"]);
         const findObjectsOfType = new NativeFunction(base.add(0x86A9FB4), "pointer", ["pointer"]);
 
-        const il2cppMod = Process.getModuleByName("libil2cpp.so");
         const il2cppDomainGet = new NativeFunction(il2cppMod.findExportByName("il2cpp_domain_get"), "pointer", []);
         const il2cppThreadAttach = new NativeFunction(il2cppMod.findExportByName("il2cpp_thread_attach"), "pointer", ["pointer"]);
         const il2cppDomainAsms = new NativeFunction(il2cppMod.findExportByName("il2cpp_domain_get_assemblies"), "pointer", ["pointer", "pointer"]);
@@ -242,7 +281,7 @@ waitForIl2CppReady((base) => {
         let lastTick = 0;
         let inTick = false;
 
-        Interceptor.attach(base.add(0x4770BD0), { // CharacterMovement.OnUpdate
+        Interceptor.attach(base.add(0x467185C), { // BattleController.Update
             onEnter() {
                 if (!CONFIG.ESP_OVERLAY || inTick) return;
                 const now = Date.now();
@@ -252,14 +291,18 @@ waitForIl2CppReady((base) => {
                 try {
                     const cam = getMainCam();
                     if (!cam.isNull()) {
+                        const camNative = cam.add(0x10).readPointer();
                         const cw = getCamW(cam);
                         const ch = getCamH(cam);
-                        if (cw > 0 && ch > 0) {
+                        if (!camNative.isNull() && cw > 0 && ch > 0) {
                             const camTr = getTransform(cam);
                             let cx = 0, cy = 0, cz = 0;
                             if (!camTr.isNull()) {
-                                getPosInjected(camTr, vPos);
-                                cx = vPos.readFloat(); cy = vPos.add(4).readFloat(); cz = vPos.add(8).readFloat();
+                                const camTrNative = camTr.add(0x10).readPointer();
+                                if (!camTrNative.isNull()) {
+                                    getPosInjected(camTrNative, vPos);
+                                    cx = vPos.readFloat(); cy = vPos.add(4).readFloat(); cz = vPos.add(8).readFloat();
+                                }
                             }
                             const esp = [];
                             const tChar = getSystemType("Core.Game.Battle.Character", "CharacterAnimatorController");
@@ -276,13 +319,15 @@ waitForIl2CppReady((base) => {
                                     if (obj.isNull()) continue;
                                     const tr = getTransform(obj);
                                     if (tr.isNull()) continue;
-                                    getPosInjected(tr, vPos);
+                                    const trNative = tr.add(0x10).readPointer();
+                                    if (trNative.isNull()) continue;
+                                    getPosInjected(trNative, vPos);
                                     const px = vPos.readFloat(), py = vPos.add(4).readFloat(), pz = vPos.add(8).readFloat();
                                     const dist = Math.round(Math.hypot(px - cx, py - cy, pz - cz));
                                     if (dist > 300) continue;
                                     vHead.writeFloat(px); vHead.add(4).writeFloat(py + hWorld); vHead.add(8).writeFloat(pz);
-                                    w2sInjected(cam, vPos, 2, vSpFoot);
-                                    w2sInjected(cam, vHead, 2, vSpHead);
+                                    w2sInjected(camNative, vPos, 2, vSpFoot);
+                                    w2sInjected(camNative, vHead, 2, vSpHead);
                                     if (vSpFoot.add(8).readFloat() <= 0.1 || vSpHead.add(8).readFloat() <= 0.1) continue;
                                     const nyF = 1.0 - (vSpFoot.add(4).readFloat() / ch);
                                     const nyH = 1.0 - (vSpHead.add(4).readFloat() / ch);
