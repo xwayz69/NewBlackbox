@@ -62,6 +62,15 @@
       "value": 15.0,
       "slider": true,
       "enabled": true
+    },
+    {
+      "id": "fast_gather_mult",
+      "label": "Fast Gather Multiplier",
+      "type": "pirates_fast_gather",
+      "offset": "0x4374810",
+      "value": 15.0,
+      "slider": true,
+      "enabled": true
     }
   ]
 }

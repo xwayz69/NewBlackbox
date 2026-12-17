@@ -9,6 +9,7 @@ const CONFIG = {
     TOOL_NEVER_BROKEN: true,      // TagTool.get_IsBroken -> false
     FREE_ENERGY_BOOST: true,      // 0 Energy cost for GlobalMap boost
     FAST_LOOT_MULTIPLIER: 15.0,   // 1.0 = normal, 15.0 = 15x quick-loot speed
+    FAST_GATHER_MULTIPLIER: 15.0, // 1.0 = normal, 15.0 = 15x gathering speed
     ESP_OVERLAY: true             // Stream live WorldToScreen ESP & HUD to overlay
 };
 
@@ -173,6 +174,18 @@ waitForIl2CppReady((base, il2cppMod) => {
         console.log("[Pirates WARN] QuickLoot:", e.message);
     }
 
+    // 7b. Fast Gather - GatheringAction.Update(double dt)
+    try {
+        const gatherAddr = base.add(0x4374810);
+        const origGather = new NativeFunction(gatherAddr, "void", ["pointer", "double"]);
+        Interceptor.replace(gatherAddr, new NativeCallback((self, dt) => {
+            if (CONFIG.FAST_GATHER_MULTIPLIER > 1.0) dt *= CONFIG.FAST_GATHER_MULTIPLIER;
+            origGather(self, dt);
+        }, "void", ["pointer", "double"]));
+    } catch (e) {
+        console.log("[Pirates WARN] FastGather:", e.message);
+    }
+
     // 8. Live ESP (Units + Loot Boxes) + Bridge (127.0.0.1:27055)
     // Unity 6 *_Injected takes m_CachedPtr (obj + 0x10) as IntPtr _unity_self!
     try {
@@ -274,6 +287,7 @@ waitForIl2CppReady((base, il2cppMod) => {
             } catch (_) { bridgeOut = null; }
         }
 
+        const isDeadFn = new NativeFunction(base.add(0x4391644), "int", ["pointer"]);
         const vPos = Memory.alloc(16);
         const vHead = Memory.alloc(16);
         const vSpFoot = Memory.alloc(16);
@@ -282,14 +296,20 @@ waitForIl2CppReady((base, il2cppMod) => {
         let inTick = false;
 
         Interceptor.attach(base.add(0x467185C), { // BattleController.Update
-            onEnter() {
+            onEnter(args) {
                 if (!CONFIG.ESP_OVERLAY || inTick) return;
                 const now = Date.now();
                 if (now - lastTick < 33) return;
                 lastTick = now;
                 inTick = true;
                 try {
-                    const cam = getMainCam();
+                    const battleCtrl = args[0];
+                    let cam = ptr(0);
+                    if (battleCtrl && !battleCtrl.isNull()) {
+                        const camSys = battleCtrl.add(0x88).readPointer();
+                        if (!camSys.isNull()) cam = camSys.add(0x38).readPointer();
+                    }
+                    if (cam.isNull()) cam = getMainCam();
                     if (!cam.isNull()) {
                         const camNative = cam.add(0x10).readPointer();
                         const cw = getCamW(cam);
@@ -305,50 +325,81 @@ waitForIl2CppReady((base, il2cppMod) => {
                                 }
                             }
                             const esp = [];
-                            const tChar = getSystemType("Core.Game.Battle.Character", "CharacterAnimatorController");
-                            const tLoot = getSystemType("Core.Game.Battle.Gui.MainUI.Buttons.UseBehaviors", "UseLootObjectBehavior");
+                            const tChar = getSystemType("Core.Game.Battle.Character", "GameCharacterController");
+                            const tChest = getSystemType("Core.Game.Battle.Location.Generation", "LocationChestController");
 
-                            function scanType(tObj, hWorld, label, color) {
-                                if (!tObj) return 0;
-                                let cnt = 0;
-                                const arr = findObjectsOfType(tObj);
-                                if (arr.isNull()) return 0;
-                                const len = Math.min(48, arr.add(0x18).readU32());
-                                for (let i = 0; i < len; i++) {
-                                    const obj = arr.add(0x20 + i * 8).readPointer();
-                                    if (obj.isNull()) continue;
-                                    const tr = getTransform(obj);
-                                    if (tr.isNull()) continue;
-                                    const trNative = tr.add(0x10).readPointer();
-                                    if (trNative.isNull()) continue;
-                                    getPosInjected(trNative, vPos);
-                                    const px = vPos.readFloat(), py = vPos.add(4).readFloat(), pz = vPos.add(8).readFloat();
-                                    const dist = Math.round(Math.hypot(px - cx, py - cy, pz - cz));
-                                    if (dist > 300) continue;
-                                    vHead.writeFloat(px); vHead.add(4).writeFloat(py + hWorld); vHead.add(8).writeFloat(pz);
-                                    w2sInjected(camNative, vPos, 2, vSpFoot);
-                                    w2sInjected(camNative, vHead, 2, vSpHead);
-                                    if (vSpFoot.add(8).readFloat() <= 0.1 || vSpHead.add(8).readFloat() <= 0.1) continue;
-                                    const nyF = 1.0 - (vSpFoot.add(4).readFloat() / ch);
-                                    const nyH = 1.0 - (vSpHead.add(4).readFloat() / ch);
-                                    const nh = Math.max(0.015, Math.abs(nyF - nyH));
-                                    esp.push({
-                                        norm: true,
-                                        x: vSpFoot.readFloat() / cw,
-                                        y: (nyH + nyF) * 0.5,
-                                        w: nh * 0.55,
-                                        h: nh,
-                                        label: label + " [" + dist + "m]",
-                                        color: color
-                                    });
-                                    cnt++;
-                                }
-                                return cnt;
+                            function pushBox(px, py, pz, hWorld, label, color) {
+                                const dist = Math.round(Math.hypot(px - cx, py - cy, pz - cz));
+                                if (dist > 300) return false;
+                                vPos.writeFloat(px); vPos.add(4).writeFloat(py); vPos.add(8).writeFloat(pz);
+                                vHead.writeFloat(px); vHead.add(4).writeFloat(py + hWorld); vHead.add(8).writeFloat(pz);
+                                w2sInjected(camNative, vPos, 2, vSpFoot);
+                                w2sInjected(camNative, vHead, 2, vSpHead);
+                                if (vSpFoot.add(8).readFloat() <= 0.1 || vSpHead.add(8).readFloat() <= 0.1) return false;
+                                const nyF = 1.0 - (vSpFoot.add(4).readFloat() / ch);
+                                const nyH = 1.0 - (vSpHead.add(4).readFloat() / ch);
+                                const nh = Math.max(0.015, Math.abs(nyF - nyH));
+                                esp.push({
+                                    norm: true,
+                                    x: vSpFoot.readFloat() / cw,
+                                    y: (nyH + nyF) * 0.5,
+                                    w: nh * 0.55,
+                                    h: nh,
+                                    label: label + " [" + dist + "m]",
+                                    color: color
+                                });
+                                return true;
                             }
 
-                            const uCnt = scanType(tChar, 1.75, "Unit", "#EF4444");
-                            const lCnt = scanType(tLoot, 1.0, "Loot", "#38BDF8");
-                            sendLine("HUD:Pirates | Units:" + uCnt + " Loot:" + lCnt + "\nESP:" + JSON.stringify(esp) + "\n");
+                            let uCnt = 0;
+                            if (tChar) {
+                                const arr = findObjectsOfType(tChar);
+                                if (!arr.isNull()) {
+                                    const len = Math.min(64, arr.add(0x18).readU32());
+                                    for (let i = 0; i < len; i++) {
+                                        const obj = arr.add(0x20 + i * 8).readPointer();
+                                        if (obj.isNull()) continue;
+                                        const model = obj.add(0x70).readPointer();
+                                        if (!model.isNull()) {
+                                            if (isPlayerModel(model)) continue;
+                                            if (isDeadFn(model)) continue;
+                                        }
+                                        const tr = getTransform(obj);
+                                        if (tr.isNull()) continue;
+                                        const trNative = tr.add(0x10).readPointer();
+                                        if (trNative.isNull()) continue;
+                                        getPosInjected(trNative, vPos);
+                                        const iconType = obj.add(0x190).readS32();
+                                        let label = "Enemy", color = "#EF4444";
+                                        if (iconType === 5) { label = "Ally"; color = "#22C55E"; }
+                                        else if (iconType === 6) { label = "Monster"; color = "#FACC15"; }
+                                        else if (iconType === 2 || iconType === 8 || iconType === 9 || iconType === 10) { label = "Corpse"; color = "#38BDF8"; }
+                                        pushBox(vPos.readFloat(), vPos.add(4).readFloat(), vPos.add(8).readFloat(), 1.75, label, color);
+                                        uCnt++;
+                                    }
+                                }
+                            }
+
+                            let cCnt = 0;
+                            if (tChest) {
+                                const arr = findObjectsOfType(tChest);
+                                if (!arr.isNull()) {
+                                    const len = Math.min(48, arr.add(0x18).readU32());
+                                    for (let i = 0; i < len; i++) {
+                                        const obj = arr.add(0x20 + i * 8).readPointer();
+                                        if (obj.isNull()) continue;
+                                        const tr = getTransform(obj);
+                                        if (tr.isNull()) continue;
+                                        const trNative = tr.add(0x10).readPointer();
+                                        if (trNative.isNull()) continue;
+                                        getPosInjected(trNative, vPos);
+                                        pushBox(vPos.readFloat(), vPos.add(4).readFloat(), vPos.add(8).readFloat(), 1.0, "Chest", "#38BDF8");
+                                        cCnt++;
+                                    }
+                                }
+                            }
+
+                            sendLine("HUD:Pirates | Units:" + uCnt + " Chest:" + cCnt + "\nESP:" + JSON.stringify(esp) + "\n");
                         }
                     }
                 } catch (_) {}
