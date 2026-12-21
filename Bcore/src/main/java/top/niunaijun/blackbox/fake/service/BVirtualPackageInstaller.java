@@ -359,7 +359,10 @@ public class BVirtualPackageInstaller {
 
     private PackageInstaller.SessionInfo buildSessionInfo(SessionRecord rec) {
         try {
-            PackageInstaller.SessionInfo info = new PackageInstaller.SessionInfo();
+            java.lang.reflect.Constructor<PackageInstaller.SessionInfo> ctor =
+                    PackageInstaller.SessionInfo.class.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            PackageInstaller.SessionInfo info = ctor.newInstance();
             setField(info, "sessionId", rec.sessionId);
             setField(info, "appPackageName", rec.appPackageName);
             setField(info, "installerPackageName", rec.installerPackageName);
