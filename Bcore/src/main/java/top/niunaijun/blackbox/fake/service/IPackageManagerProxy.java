@@ -373,6 +373,46 @@ public class IPackageManagerProxy extends BinderInvocationStub {
         }
     }
 
+    @ProxyMethod("getInstallSourceInfo")
+    public static class GetInstallSourceInfo extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    Class<?> cls = Class.forName("android.content.pm.InstallSourceInfo");
+                    for (java.lang.reflect.Constructor<?> ctor : cls.getDeclaredConstructors()) {
+                        ctor.setAccessible(true);
+                        Class<?>[] pts = ctor.getParameterTypes();
+                        Object[] cargs = new Object[pts.length];
+                        for (int i = 0; i < pts.length; i++) {
+                            if (pts[i] == String.class) {
+                                cargs[i] = "com.android.vending";
+                            } else if (pts[i] == int.class) {
+                                cargs[i] = 2; // PACKAGE_SOURCE_STORE
+                            } else if (pts[i] == boolean.class) {
+                                cargs[i] = false;
+                            } else {
+                                cargs[i] = null;
+                            }
+                        }
+                        return ctor.newInstance(cargs);
+                    }
+                } catch (Throwable t) {
+                    Slog.w(TAG, "GetInstallSourceInfo spoof fallback: " + t.getMessage());
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("getPackageInstaller")
+    public static class GetPackageInstaller extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return BVirtualPackageInstaller.get().getProxy(who, method, args);
+        }
+    }
+
     @ProxyMethod("getSharedLibraries")
     public static class GetSharedLibraries extends MethodHook {
         @Override

@@ -992,6 +992,18 @@ public class FridaCatalogActivity extends Activity {
             }
         });
         gmsCard.addView(gmsOrigBtn);
+
+        boolean auroraReady = isPkgInstalledInVm("com.aurora.store");
+        Button auroraBtn = settingsActionBtn(auroraReady ? "Buka Play Store (Aurora)" : "Install & Buka Play Store (Aurora)", "#22C55E");
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, dp(42));
+        alp.topMargin = dp(8);
+        auroraBtn.setLayoutParams(alp);
+        auroraBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                installAndLaunchAuroraStore();
+            }
+        });
+        gmsCard.addView(auroraBtn);
         if (gmsOk) {
             Button gmsRemoveBtn = settingsActionBtn("Hapus GMS dari VM (Jika Game FC)", "#EF4444");
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, dp(42));
@@ -1505,6 +1517,51 @@ public class FridaCatalogActivity extends Activity {
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private void installAndLaunchAuroraStore() {
+        if (isPkgInstalledInVm("com.aurora.store")) {
+            BlackBoxCore.get().launchApk("com.aurora.store", 0);
+            return;
+        }
+        showProgress("Menyiapkan Play Store (Aurora)", "Memeriksa Aurora Store...", -1, "Menginstall ke dalam ruang virtual...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = false;
+                try {
+                    if (isPkgInstalledOnHost("com.aurora.store")) {
+                        InstallResult res = BlackBoxCore.get().installPackageAsUser("com.aurora.store", 0);
+                        ok = res != null && res.success;
+                    }
+                    if (!ok) {
+                        File dir = new File(getFilesDir(), "store");
+                        if (!dir.exists()) dir.mkdirs();
+                        File apk = new File(dir, "AuroraStore.apk");
+                        if (!apk.exists() || apk.length() < 1000000) {
+                            showProgress("Menyiapkan Play Store (Aurora)", "Mengunduh Aurora Store v4.8.6...", 0, "Download APK resmi dari F-Droid...");
+                            downloadBinaryTo("https://f-droid.org/repo/com.aurora.store_78.apk", apk, "Menyiapkan Play Store (Aurora)", "Mengunduh Aurora Store v4.8.6...");
+                        }
+                        if (apk.exists() && apk.length() > 1000000) {
+                            showProgress("Menyiapkan Play Store (Aurora)", "Menginstall ke BlackBox VM...", -1, "Memasang Aurora Store...");
+                            InstallResult res = BlackBoxCore.get().installPackageAsUser(apk, 0);
+                            ok = (res != null && res.success) || isPkgInstalledInVm("com.aurora.store");
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                final boolean success = ok || isPkgInstalledInVm("com.aurora.store");
+                hideProgress();
+                if (success) {
+                    showToast("Aurora Store siap! Membuka...", Toast.LENGTH_SHORT);
+                    mainHandler.post(new Runnable() {
+                        @Override public void run() {
+                            BlackBoxCore.get().launchApk("com.aurora.store", 0);
+                        }
+                    });
+                } else {
+                    showToast("Gagal menyiapkan Aurora Store (cek koneksi internet)", Toast.LENGTH_LONG);
+                }
+            }
+        }).start();
     }
 
     private boolean installOriginalGoogleGmsSync() {
