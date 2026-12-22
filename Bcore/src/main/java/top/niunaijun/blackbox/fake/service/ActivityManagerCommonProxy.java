@@ -65,6 +65,26 @@ public class ActivityManagerCommonProxy {
                 if (BlackBoxCore.get().requestInstallPackage(file, BActivityThread.getUserId())) {
                     return 0;
                 }
+                if (file != null && file.exists()) {
+                    final File apkToInstall = file;
+                    final int uid = BActivityThread.getUserId();
+                    new Thread(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                top.niunaijun.blackbox.entity.pm.InstallResult res = BlackBoxCore.get().installPackageAsUser(apkToInstall, uid);
+                                final String msg = (res != null && res.success)
+                                        ? ("Terpasang di BlackBox: " + res.packageName)
+                                        : ("Gagal install: " + (res != null ? res.msg : "error"));
+                                new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                                    @Override public void run() {
+                                        android.widget.Toast.makeText(BlackBoxCore.getContext(), msg, android.widget.Toast.LENGTH_SHORT).show();
+                                    }
+                                });
+                            } catch (Throwable ignored) {}
+                        }
+                    }).start();
+                    return 0;
+                }
                 intent.setData(FileProviderHandler.convertFileUri(BActivityThread.getApplication(), intent.getData()));
                 return method.invoke(who, args);
             }

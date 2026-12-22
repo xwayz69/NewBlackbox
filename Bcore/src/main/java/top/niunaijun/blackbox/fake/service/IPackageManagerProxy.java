@@ -381,21 +381,23 @@ public class IPackageManagerProxy extends BinderInvocationStub {
                 try {
                     Class<?> cls = Class.forName("android.content.pm.InstallSourceInfo");
                     for (java.lang.reflect.Constructor<?> ctor : cls.getDeclaredConstructors()) {
-                        ctor.setAccessible(true);
                         Class<?>[] pts = ctor.getParameterTypes();
-                        Object[] cargs = new Object[pts.length];
-                        for (int i = 0; i < pts.length; i++) {
-                            if (pts[i] == String.class) {
-                                cargs[i] = "com.android.vending";
-                            } else if (pts[i] == int.class) {
-                                cargs[i] = 2; // PACKAGE_SOURCE_STORE
-                            } else if (pts[i] == boolean.class) {
-                                cargs[i] = false;
-                            } else {
-                                cargs[i] = null;
+                        if (pts.length >= 3 && pts[0] == String.class) {
+                            ctor.setAccessible(true);
+                            Object[] cargs = new Object[pts.length];
+                            for (int i = 0; i < pts.length; i++) {
+                                if (pts[i] == String.class) {
+                                    cargs[i] = "com.android.vending";
+                                } else if (pts[i] == int.class) {
+                                    cargs[i] = 2; // PACKAGE_SOURCE_STORE
+                                } else if (pts[i] == boolean.class) {
+                                    cargs[i] = false;
+                                } else {
+                                    cargs[i] = null;
+                                }
                             }
+                            return ctor.newInstance(cargs);
                         }
-                        return ctor.newInstance(cargs);
                     }
                 } catch (Throwable t) {
                     Slog.w(TAG, "GetInstallSourceInfo spoof fallback: " + t.getMessage());

@@ -5,7 +5,10 @@ import android.content.IntentSender;
 import android.content.pm.PackageInstaller;
 import android.os.Binder;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.widget.Toast;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -70,14 +73,13 @@ public class BVirtualPackageInstaller {
         }
         try {
             Class<?> iPkgInstallerCls = Class.forName("android.content.pm.IPackageInstaller");
-            final Object realInstaller = safeInvoke(realWho, getPkgInstallerMethod, getArgs);
             Object proxy = Proxy.newProxyInstance(
                     iPkgInstallerCls.getClassLoader(),
                     new Class<?>[]{iPkgInstallerCls},
                     new InvocationHandler() {
                         @Override
                         public Object invoke(Object proxyObj, Method method, Object[] args) throws Throwable {
-                            return handleInstallerCall(realInstaller, method, args);
+                            return handleInstallerCall(null, method, args);
                         }
                     }
             );
@@ -240,7 +242,20 @@ public class BVirtualPackageInstaller {
         );
     }
 
+    private void showToast(final String msg) {
+        try {
+            new Handler(Looper.getMainLooper()).post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        Toast.makeText(BlackBoxCore.getContext(), msg, Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
     private void commitSessionAsync(final SessionRecord rec, final IntentSender statusReceiver) {
+        showToast("Menginstall ke BlackBox...");
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -301,6 +316,8 @@ public class BVirtualPackageInstaller {
                 }
 
                 notifyFinished(rec.sessionId, ok);
+                showToast(ok ? ("Terpasang di BlackBox: " + (installedPkg != null ? installedPkg : "OK"))
+                             : ("Gagal install ke BlackBox" + (errorMsg != null ? ": " + errorMsg : "")));
                 if (statusReceiver != null) {
                     try {
                         Intent intent = new Intent();
